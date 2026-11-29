@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# xlt-embed-corpus, xlt-analysis-umap, xlt-parallel-passages
+# xlt-embed-corpus, xlt-analysis-umap, xlt-parallel-passages, xlt-departures
 embeddings = [
     "sentence-transformers>=2.2",
     "umap-learn>=0.5",
@@ -57,6 +57,7 @@ xlt-analysis-umap = "cross_lingual_toolkit.analysis_a_umap:main"
 xlt-analysis-topics = "cross_lingual_toolkit.analysis_b_topics:main"
 xlt-stylometry = "cross_lingual_toolkit.stylometry:main"
 xlt-parallel-passages = "cross_lingual_toolkit.parallel_passages:main"
+xlt-departures = "cross_lingual_toolkit.departures:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

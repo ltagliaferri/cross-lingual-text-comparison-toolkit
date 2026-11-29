@@ -65,6 +65,24 @@
       "type": "single_file",
       "path": "path/to/comparison_work.txt",
       "color": "#c44e52"
+    },
+    "author_b_unrelated": {
+      "_comment": "Only needed for departures.py: the null, unrelated text in the source's language (ideally the same author or genre as author_b_work), not another translation of it. Delete it if you don't run xlt-departures.",
+      "label": "Author B, unrelated work",
+      "author": "author_b",
+      "work": "unrelated_work_id",
+      "language": "fr",
+      "type": "single_file",
+      "path": "path/to/unrelated_work.txt"
+    },
+    "literal_control": {
+      "_comment": "Only needed for departures.py: a deliberately literal rendering of author_b_work into author_a_work's language (see docs/literal_control_prompt.md). Delete it if you don't run xlt-departures.",
+      "label": "Literal control",
+      "author": "literal_control",
+      "work": "literal_control",
+      "language": "en",
+      "type": "single_file",
+      "path": "path/to/literal_control.txt"
     }
   },
 
@@ -195,6 +213,28 @@
     "align": true,
     "align_context": 2,
     "skip_penalty": 0.35
+  },
+
+  "departures": {
+    "_comment": "Used by departures.py (xlt-departures): what a translation or retelling adds, drops or changes relative to its source, behind a closeness gate. Reads the raw texts; sentences are split exactly as in parallel_passages (min_sentence_chars, max_sentence_chars, sentence_split, same defaults); sentence embeddings (embedding_model) are cached as embeddings/departures_<corpus_id>_sentences.npy. Only pairs is required. pairs: non-empty list of {translation, source, null, literal} corpus ids, distinct within a pair; null is unrelated text in the source's language (a list of ids is pooled); literal (optional) is a literal control in the translation's language, the floor departures are reported against. The gate: sentence mode if the translation's median best match in the source is above the null_quantile (0.95) quantile of its best matches in the null (or, with sentence_share_min set, a number strictly between 0 and 1 with no default, if at least that share of its best matches is above it); else episode mode if the order z of the best monotonic path through the translation~source similarity matrix (against order_permutations (200) column shuffles, seed (0)) is at least order_z_min (3.0) while the null's stays below it; else none (no claim). The null should have at least as many sentences as the source (pool several ids to reach that): a longer null is subsampled to the source's length (null_subsamples (20) seeded draws, averaged; the order test over at most 5); a shorter one is warned about and marked length_matched no in departures_gate.csv, since its threshold is lenient. Each comparison also reports the share above the threshold (chance about 1 - null_quantile) and order_d, the order test's gain per translation sentence, which unlike z does not grow with text length. Sentence mode aligns the whole texts (skip_penalty 0.35, as in parallel_passages) and types each unit kept, rewrite, addition or omission, by meaning only (a kept unit can be freely reworded; wording shows only in the markers). A sentence at the end of a 1:2 or 2:1 unit that is below the rewrite floor alone, while the rest is not, is split out as an addition or omission; a short clause added inside a sentence is not seen. A unit is a rewrite when its similarity is below the rewrite floor: with rewrite_floor \"null\" (default) the null_quantile quantile of the similarities of the translation's units aligned against the null (a stretch of it as long as the source), so no closer than the aligner finds in unrelated text; with \"literal\" the rewrite_quantile (0.05) quantile of the literal control's aligned units, or of the translation's own without a usable literal control (rewrite_quantile is ignored with \"null\"). Low-similarity units are often misalignments (a long sentence split across groups on the other side), not rewrites: hand-check every rewrite. Episode mode cuts the source into episodes of episode_sentences (10) and maps each to a translation span along the path; translation stretches off the path are unmapped, and only those of at least min_unmapped_sentences (3) are counted in the summary (all are in the CSV); with fewer than two translation sentences per episode the script warns and suggests a larger episode_sentences. markers (optional): {marker_type: {language_code: [phrases]}}, matched case-insensitively on word boundaries in the raw text, or, for an entry \"re:<pattern>\", as a case-insensitive regular expression with no boundaries added (^ and $ are a sentence's start and end, and also the wrap points of a sentence longer than max_sentence_chars; the prefix is lowercase re: only; a pattern matching the empty string is an error); soft hyphens are removed from phrases and text. A unit's added markers are the translation side's count minus the source side's (not below 0); departures_markers.csv gives added markers and units with one, at a rate per 10k source words for both the translation and the literal control (in sentence mode the floor; in episode mode its whole-text count is for reference only).",
+    "pairs": [
+      {"translation": "author_a_work", "source": "author_b_work",
+       "null": "author_b_unrelated", "literal": "literal_control"}
+    ],
+    "null_quantile": 0.95,
+    "null_subsamples": 20,
+    "order_permutations": 200,
+    "order_z_min": 3.0,
+    "seed": 0,
+    "skip_penalty": 0.35,
+    "rewrite_floor": "null",
+    "rewrite_quantile": 0.05,
+    "episode_sentences": 10,
+    "min_unmapped_sentences": 3,
+    "markers": {
+      "_comment": "Your own marker types and phrases per language code, e.g. glosses or hedges; multi-word phrases are allowed. Prefix an entry with re: (lowercase) to give a regular expression, e.g. \"re:(?<=, )hoc est\\b|(?:^|(?<=[.!?] ))hoc est(?=:)\" for Latin hoc est as a gloss only after a comma or opening a sentence before a colon.",
+      "gloss": {"en": ["that is", "namely"], "fr": ["c'est-à-dire"]}
+    }
   },
 
   "topic_modeling": {

@@ -161,7 +161,7 @@ _MINIMUM_INT_SETTINGS = (
 # Settings sections that must be JSON objects when present.
 _SETTINGS_SECTIONS = ('output', 'chunking', 'lexical_richness', 'analysis',
                       'adjective_window', 'dependency_parsing', 'topic_modeling',
-                      'stylometry', 'parallel_passages')
+                      'stylometry', 'parallel_passages', 'departures')
 
 
 def _check_list(value, where, problems):
@@ -356,6 +356,9 @@ def _check_requirements(config, require, check_paths, problems, warnings):
         elif name == 'parallel_passages':
             from .parallel_passages import check_config as check_parallel
             used_corpora.extend(check_parallel(config, check_paths, problems, warnings))
+        elif name == 'departures':
+            from .departures import check_config as check_departures
+            used_corpora.extend(check_departures(config, check_paths, problems, warnings))
         else:
             _check_section(config, name, cross_langs, problems)
 
