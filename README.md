@@ -59,6 +59,7 @@ over `output.root`.
 | `analysis_b_topics.py` | `xlt-analysis-topics` | Cross-lingual topic modeling (BERTopic over the embedding space) |
 | `stylometry.py` | `xlt-stylometry` | Same-language stylometry: most-frequent-word Delta between groups, leave-one-out attribution, General Imposters verification, rolling Delta |
 | `parallel_passages.py` | `xlt-parallel-passages` | Cross-lingual parallel-passage search: best match for every source sentence in the target corpora, merged into passages and aligned sentence by sentence |
+| `departures.py` | `xlt-departures` | Translator departures behind a closeness gate: is a translation close enough to its source (against an unrelated null) to compare sentence by sentence or episode by episode, and what it adds, drops or rewrites beyond a literal control |
 
 ## Method
 
@@ -302,6 +303,253 @@ score measures shared meaning, not wording, so paraphrase is found as
 well as translation, and a high score is not proof of translation: read
 the aligned pairs.
 
+**Translator departures** (`departures.py`). When a text is a
+translation or retelling of a known source, the source holds the content
+fixed, so what the translator adds, drops or changes is evidence of the
+translator's own voice. A departure count means something only if the
+pair really is close enough to compare unit by unit, and only if it
+beats what any translation of that source would show. `xlt-departures`
+checks the first with a **closeness gate** against an unrelated
+**null**, and the second against a **literal control**.
+
+Each entry of `pairs` names a `translation`, its `source`, a `null`
+(unrelated text in the source's language, ideally by the same author or
+in the same genre; a list of corpus ids is pooled) and optionally a
+`literal` control. Texts are split into sentences exactly as in
+`xlt-parallel-passages` (same keys and defaults) and embedded with
+`embedding_model`, cached as `embeddings/departures_<corpus_id>_sentences.npy`.
+For each comparison (translation~source, translation~null, and with a
+literal control literal~source and literal~null) the gate computes:
+
+- the **best-match distribution** (each translation sentence's highest
+  cosine similarity in the other text), its median, and the share of
+  sentences above the null threshold (the `null_quantile` quantile of the
+  same rows' best matches in the null; chance gives a share of about
+  1 − `null_quantile`);
+- an **order test**: the score of the best monotonic path through the
+  similarity matrix (rows: translation sentences, columns: the other
+  text's; each row and column used at most once, both in order), on the
+  matrix minus its median and clipped at 0, against the same matrix with
+  its columns shuffled `order_permutations` times (`seed`). It reports
+  the observed score, the shuffles' mean and sd, z, an empirical p,
+  (k + 1) / (n + 1), and `order_d`, (observed − shuffled mean) / number
+  of translation sentences: the mean gain per sentence of the true order
+  over shuffled order. z grows with text length and is not comparable
+  between pairs; `order_d` is the number to compare. The mode rule uses z.
+
+A best match is a maximum over the other text's sentences, so it rises
+with that text's length. **The null should have at least as many
+sentences as the source.** A longer null is subsampled to the source's
+length: the threshold is the mean of the quantiles over
+`null_subsamples` seeded random subsets of the null's sentences, each
+the source's size, and the translation~null numbers (median, share,
+order z) are means over such subsets (the order test over at most 5 of
+them, since each costs `order_permutations` path scores). A shorter null
+cannot be made fair without more null text (subsampling the source would
+remove true matches), so the script warns that the threshold is lenient
+(and, with `rewrite_floor` `"null"`, that the rewrite floor is built on
+the short null too), by how much the null is shorter, and marks the pair `length_matched` `no`
+in `departures_gate.csv`. Pool several null corpora (a list of ids) to
+reach the source's length. The literal control's comparisons are
+treated the same way.
+
+The pair is then in one of three modes:
+
+- **sentence**: the translation~source median best match is above the
+  null threshold. A close translation. With `sentence_share_min` set,
+  the rule is instead that the share of best matches above the null
+  threshold is at least `sentence_share_min` (no default boundary is
+  given: calibrate it on pairs whose answer you know).
+- **episode**: not that, but the translation~source order z is at least
+  `order_z_min` while the translation~null order z stays below it. A free
+  retelling: no sentence is closer to its source than to unrelated text,
+  yet the story runs through the source in order. A null longer than the
+  source is tested for order on random subsets of its sentences (kept in
+  text order, not a contiguous stretch), which thins any in-order stretch
+  in it and so makes this guard slightly weaker than a contiguous window
+  would.
+- **none**: neither. No claim is made.
+
+No fixed similarity threshold is used, because none transfers between
+pairs: a close translation's median best match in an *unrelated* text by
+its source's author can be higher than a free retelling's in its *true*
+source. Every decision is relative to the pair's own null. The summary
+gives, for every pair, the share of best matches above the null
+threshold beside its chance level, and the order z and `order_d`.
+
+In **sentence mode** the whole translation is aligned with the whole
+source by the same monotonic 1–3-sentence dynamic programme as
+`xlt-parallel-passages` (with `skip_penalty`), and so is the literal
+control. Each aligned unit is an `addition` (translation sentences with
+no source), an `omission` (source sentences with no translation), a
+`rewrite` (similarity below the rewrite floor) or `kept`. **Unit types
+describe meaning only**: a `kept` unit has the same meaning as its
+source, not the same wording, and can be freely reworded; changes of
+wording are visible only through the marker counts. The aligner nearly
+always prefers merging a stray sentence into a neighbouring 1:2 or 2:1
+unit over skipping it, so after alignment each sentence at either end of
+a multi-sentence side is scored on its own against the other side: if
+it is below the rewrite floor alone and the rest of the unit is at or
+above it, it is split out as an `addition` (a translation sentence) or
+an `omission` (a source sentence), and the rest keeps its recomputed
+similarity. Additions and omissions are therefore whole sentences; a
+short clause added inside a sentence is still invisible. By default
+(`rewrite_floor` `"null"`) the rewrite floor is built from the same kind
+of number as the units: the translation is aligned against the null with
+the same dynamic programme and `skip_penalty` (against a seeded
+contiguous stretch of the null as long as the source, when the null is
+longer), and the floor is the `null_quantile` quantile of those units'
+similarities. A rewrite is then an aligned unit no closer to its source
+than the aligner finds in unrelated text. With several null corpora their
+sentences are concatenated before the stretch is taken, so it can
+straddle the join between two unrelated texts. This floor is separate from
+the gate's threshold (a best match over many sentences); both are
+reported. It needs no literal control. With `rewrite_floor` `"literal"`
+the floor is the `rewrite_quantile` quantile of the literal control's
+aligned-unit similarities instead; without a usable literal control it
+is that quantile of the translation's own units, so that share of units
+is called a rewrite by construction (the summary says so). The null is
+the default because a machine-literal control sits near the ceiling: its
+low quantile can be above most of a close but human translation's units,
+which would then nearly all be typed `rewrite`. The summary names the
+floor used and its value.
+Low-similarity units are often **misalignments** rather than rewrites:
+one long sentence on one side split across groups of 1–3 sentences on
+the other. Hand-check every `rewrite` before reading it as a change of
+meaning. With `markers`, each marker type is counted on both
+sides of each unit; a unit's *added* markers are the translation side's
+count minus the source side's (never below 0), and the report gives both
+the number of added markers and the number of units with one. The same
+is done for the literal control against the source. Both added rates are
+per 10,000 words of the *source*, one shared base, so a wordier
+rendering is not undercounted against the other. Only the translation's
+excess over the literal control is attributable to the translator: in
+sentence mode the literal control is the floor for markers whatever
+`rewrite_floor` says.
+
+In **episode mode** the monotonic path of the order test is recovered
+(by a backtrace of the same DP, so the episodes follow exactly the path
+that was tested, rather than a second alignment with its own costs). The
+source is cut into consecutive episodes of `episode_sentences`; each is
+mapped to the span of translation sentences the path pairs with it, with
+the mean similarity on the path, word counts on both sides and their
+ratio. An episode with no path cell is `omitted`; translation stretches
+outside every mapped span are `unmapped`. Most short unmapped stretches
+are noise in the path rather than additions, so the summary counts only
+stretches of at least `min_unmapped_sentences` translation sentences
+(and says how many shorter ones there were); all of them are in
+`departures_episodes.csv`. Episode mode cannot see additions inside a
+mapped episode. The path uses each translation sentence at most once, so
+a retelling with fewer sentences than the source has episodes must leave
+some `omitted` even if it covers them all: when the translation has fewer
+than two sentences per episode the script warns and suggests an
+`episode_sentences` that gives it two. Markers are reported as whole-text
+rates only: episodes are too coarse to pair markers unit by unit, and
+the literal control's whole-text count is shown for reference only. In
+`none` mode the literal control is not used.
+
+**The null and the literal control.** The null must be unrelated
+content: text in the source's language that the translation does *not*
+translate, ideally by the source's author or in its genre, so it shares
+the source's style but not its content. Never use another translation of
+the same source. The literal control is a deliberately literal rendering
+of the source into the translation's language, added as an ordinary
+corpus: it reproduces the source's content and its own markers and none
+of a translator's additions, so it is the floor. The toolkit calls no
+language model; [docs/literal_control_prompt.md](docs/literal_control_prompt.md)
+is a prompt template for making one. The literal control is itself put
+through the gate against the null; if it is not in sentence mode the
+script warns ("literal control does not align with the source; check
+it") and does not use it as the floor.
+
+Config keys (all optional except `pairs`):
+
+| Key | Meaning | Default |
+|---|---|---|
+| `pairs` | non-empty list of `{translation, source, null, literal}` corpus ids; `literal` optional; `null` a corpus id or a list of ids (pooled). All ids must exist and be distinct within a pair; a `null` not in the source's language, or a `literal` not in the translation's, is a warning | required |
+| `min_sentence_chars`, `max_sentence_chars`, `sentence_split` | as in `parallel_passages` | 40, 600, as there |
+| `null_quantile` | sentence mode needs the translation~source median best match above this quantile of the translation~null best matches (strictly between 0 and 1); also the quantile of the null-aligned units that is the default rewrite floor | 0.95 |
+| `null_subsamples` | seeded random subsets of a null longer than the source, each the source's size, over which the threshold and the translation~null numbers are averaged (the order test over at most 5) (positive integer) | 20 |
+| `sentence_share_min` | if set (a number strictly between 0 and 1), sentence mode needs the share of translation~source best matches above the null threshold to be at least this, instead of the median rule | unset |
+| `order_permutations` | column shuffles for the order test (at least 2) | 200 |
+| `order_z_min` | order z needed for episode mode; the null's order z must stay below it | 3.0 |
+| `seed` | random seed for the shuffles | 0 |
+| `skip_penalty` | sentence-mode alignment cost of leaving one sentence unaligned | 0.35 |
+| `rewrite_floor` | `"null"`: an aligned unit is a rewrite below the `null_quantile` quantile of the similarities of the translation's units aligned against the null (a stretch of it as long as the source); `"literal"`: below the `rewrite_quantile` quantile of the literal control's aligned-unit similarities | `"null"` |
+| `rewrite_quantile` | with `rewrite_floor` `"literal"` only (ignored otherwise): the quantile of the literal control's aligned-unit similarities below which a unit is a rewrite (strictly between 0 and 1) | 0.05 |
+| `episode_sentences` | source sentences per episode in episode mode | 10 |
+| `min_unmapped_sentences` | episode mode: shorter unmapped stretches are written to the CSV but not counted in the summary (positive integer) | 3 |
+| `markers` | `{marker_type: {language_code: [phrases]}}`, e.g. glosses or hedges per language. Matched case-insensitively (NFC, soft hyphens removed from phrases and text) on word boundaries over the raw sentence text (all tokens, no stopword removal); multi-word phrases match across any whitespace. An entry `"re:<pattern>"` is a regular expression (see below) | none |
+
+Plain marker phrases over-count ambiguous markers. Latin *hoc est* is a
+gloss ("that is") only after a comma, or opening a sentence before a
+colon; elsewhere it is "this is" (*quantum hoc est mihi gratum*).
+For such markers write the entry as a regular expression prefixed with
+`re:` (in JSON, backslashes are doubled):
+
+```json
+"gloss": {"la": ["id est", "re:(?<=, )hoc est\\b|(?:^|(?<=[.!?] ))hoc est(?=:)"]}
+```
+
+A `re:` entry is compiled case-insensitively and matched against the NFC
+text with no word boundaries added (the pattern supplies its own, e.g.
+`\b`). Whole matches are counted, so capture groups do not change the
+count. Markers are counted over a unit's sentences (in episode mode, a
+whole text's) put one sentence per line, and the pattern is compiled
+multiline, so `^` and `$` match at the start and end of each sentence,
+and also where a sentence longer than `max_sentence_chars` is wrapped
+into pieces. Sentences are whitespace-collapsed, so there is no other
+line break inside one. The prefix must be lowercase `re:` (an entry
+starting `RE:` or `Re:` is matched as a plain phrase, with a validation
+warning). Each `re:` entry is counted separately and added to the count of
+the type's plain phrases, so do not let the entries of one marker type
+overlap. A pattern that does not compile, an empty `re:`, or one that
+matches the empty string (e.g. `re:(?:x)?`) is a validation error, and
+zero-length matches are never counted. Each entry is trimmed of leading and trailing
+whitespace before the prefix is read, so a pattern cannot end in a literal
+space; use `\s` or `[ ]` instead.
+
+Outputs (all four CSVs are written on every run, header-only when empty,
+so a rerun leaves nothing stale): `results/departures_gate.csv` (one row
+per pair and comparison: `pair, comparison, rows, columns, median_best,
+null_threshold, share_above_threshold, order_observed, order_null_mean,
+order_null_sd, order_z, order_p, order_d, length_matched, mode`, where
+`mode` is the pair's and `length_matched` is `yes` when the null has at
+least as many sentences as the source), `results/departures_units.csv`
+(sentence-mode pairs: `pair, unit, type, source_first, source_last,
+translation_first, translation_last, similarity, source_text,
+translation_text`), `results/departures_episodes.csv` (episode-mode
+pairs: `pair, unit, type, episode, source_first, source_last,
+translation_first, translation_last, path_cells, mean_similarity,
+source_words, translation_words, length_ratio, source_text,
+translation_text`), `results/departures_markers.csv` (with `markers`:
+`pair, mode, marker, translation_total, source_total, added,
+units_with_added, added_per10k_source_words, literal_total, literal_added,
+literal_units_with_added, literal_added_per10k_source_words,
+excess_per10k_source_words, translation_per10k, source_per10k`; `added`
+counts added markers and `units_with_added` the units with one; the
+`added` and `excess` rates are per 10,000 source words, while
+`translation_per10k` and `source_per10k` are whole-text rates per 10,000
+words of that side; episode-mode rows have whole-text totals and rates
+only), `results/departures_summary.txt` (per pair the mode and the numbers that
+decided it, the share above the null threshold with its chance level,
+order z and `order_d`, warnings (a null shorter than the source, too few
+translation sentences per episode), the literal control's status, counts
+by unit or episode type, marker excess over the literal control, and the
+caveats below) and
+`visualizations/departures_<pair>.png` (the translation~source
+similarity matrix with the alignment or the path drawn on it), where
+`<pair>` is `<translation>_vs_<source>`. Sentence indices count
+sentences within each corpus. It needs the `embeddings` extra.
+
+Caveats: unit types describe meaning only, since LaBSE (like any
+sentence embedding) measures meaning, not wording, so a `kept` unit can
+be freely reworded and markers are the only place wording shows; no
+fixed threshold transfers between pairs; the null must be unrelated
+content, not another translation of the same source; and small counts
+are illustrations, not measurements. Sentence-mode
+alignment of whole texts is quadratic in the number of sentences.
+
 **Counting.** Configured terms, forms, lemmas and stopwords are matched
 case-insensitively and after Unicode NFC normalization, exactly as the
 text is tokenized (lowercase, NFC, split on anything that is not a
@@ -356,7 +604,7 @@ Top-level keys:
   rather than guess).
 - `term_frequency_clusters`, `adjective_anchor_terms`, `dependency_agents`,
   `cross_corpus_concept_clusters`, `cross_corpus_dependency`,
-  `topic_modeling`, `stylometry`, `parallel_passages` — the domain-specific term lists and settings each script needs. All
+  `topic_modeling`, `stylometry`, `parallel_passages`, `departures` — the domain-specific term lists and settings each script needs. All
   keys inside these are your own vocabulary, not fixed categories.
 - `colors`, `chunking`, `embedding_model`, `output` — cosmetic/pipeline
   defaults, all optional (`embedding_model` defaults to
@@ -456,6 +704,8 @@ referenced in `corpora[...]['path']`), and `--output-root path/to/output`.
      language.
    - `parallel_passages.py` reads only its `parallel_passages` section
      (see **Parallel-passage search** above).
+   - `departures.py` reads only its `departures` section (see
+     **Translator departures** above).
    - `embed_corpus.py` embeds every entry in `corpora`;
      `analysis_a_umap.py` plots the corpora beyond the two compared ones
      as context.
@@ -479,11 +729,14 @@ only what your analysis needs:
 
 ```bash
 pip install -e .                  # core: frequency, lexical richness, stylometry
-pip install -e ".[embeddings]"    # + embed_corpus, analysis_a_umap, parallel_passages
+pip install -e ".[embeddings]"    # + embed_corpus, analysis_a_umap, parallel_passages, departures
 pip install -e ".[parsing]"       # + adjective_window, both dependency scripts
 pip install -e ".[topics]"        # + analysis_b_topics
 pip install -e ".[all]"           # everything
 ```
+
+After pulling a change that adds a command (such as `xlt-departures`),
+rerun `pip install -e .` (with your extras) so the new entry point exists.
 
 (Editable install — recommended, since you'll likely be adapting the
 config/scripts to your own study. Drop `-e` for a plain install if not;
@@ -529,9 +782,10 @@ marks and joiners), per-script config validation and on-disk path checks,
 stopword resolution, chunking and parser splitting, the embedding cache,
 the permutation test, Dunning G², TTR/MATTR, Burrows's and Cosine
 Delta, General Imposters, parallel-passage matching, run merging and
-sentence alignment, dependency-label and context-window helpers — plus end-to-end runs of the model-free analyses
+sentence alignment, the departures gate (order test, modes, unit
+typing, markers, episodes), dependency-label and context-window helpers — plus end-to-end runs of the model-free analyses
 over a small synthetic two-language corpus (the parallel-passage search
-with a stub embedding model), the spaCy/Stanza extraction
+and the departures command with a stub embedding model), the spaCy/Stanza extraction
 code driven by stub pipelines, and the CLI wrappers' error reporting and
 exit codes. No real corpus data and no downloaded spaCy/Stanza models are
 involved.

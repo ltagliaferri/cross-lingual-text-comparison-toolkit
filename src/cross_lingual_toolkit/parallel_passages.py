@@ -56,6 +56,7 @@ DEFAULTS = {
     'skip_penalty': 0.35,
 }
 KEYS = ('source', 'targets') + tuple(DEFAULTS)
+SENTENCE_KEYS = ('min_sentence_chars', 'max_sentence_chars', 'sentence_split')
 
 # Alignment steps: (source sentences, target sentences) consumed.
 ALIGN_STEPS = ((1, 1), (1, 2), (2, 1), (1, 3), (3, 1), (2, 2), (2, 3), (3, 2))
@@ -106,6 +107,41 @@ def _compiles(pattern, where, problems):
     return True
 
 
+def _check_whole(entries, key, minimum, where, problems):
+    if key in entries:
+        value = entries[key]
+        if not (_whole(value) and value >= minimum):
+            kind = {0: 'a non-negative integer', 1: 'a positive integer'}.get(
+                minimum, f'an integer of at least {minimum}')
+            problems.append(f'{where}["{key}"] must be {kind}, got {value!r}')
+
+
+def check_sentence_settings(entries, where, problems, warnings):
+    """
+    Check the sentence-splitting keys (SENTENCE_KEYS) of a section's
+    `entries`, shared with every script that splits sentences this way.
+    """
+    _check_whole(entries, 'min_sentence_chars', 0, where, problems)
+    _check_whole(entries, 'max_sentence_chars', 1, where, problems)
+    low = entries.get('min_sentence_chars', DEFAULTS['min_sentence_chars'])
+    high = entries.get('max_sentence_chars', DEFAULTS['max_sentence_chars'])
+    if _whole(low) and _whole(high) and 1 <= high < low:
+        warnings.append(f'{where}["max_sentence_chars"] ({high}) is below '
+                        f'{where}["min_sentence_chars"] ({low}), so every sentence long enough '
+                        'to keep is wrapped')
+    if 'sentence_split' in entries:
+        _compiles(entries['sentence_split'], f'{where}["sentence_split"]', problems)
+
+
+def sentence_settings(entries):
+    """The SENTENCE_KEYS of a section's `entries`, defaults filled in."""
+    s = {key: entries.get(key, DEFAULTS[key]) for key in SENTENCE_KEYS}
+    s['min_sentence_chars'] = int(s['min_sentence_chars'])
+    s['max_sentence_chars'] = int(s['max_sentence_chars'])
+    s['sentence_split'] = re.compile(unicodedata.normalize('NFC', s['sentence_split']))
+    return s
+
+
 def check_config(config, check_paths, problems, warnings):
     """
     Append every problem with config['parallel_passages'] to `problems`
@@ -153,21 +189,10 @@ def check_config(config, check_paths, problems, warnings):
                 used.append(corpus_id)
             seen.add(corpus_id)
 
-    for key, minimum in (('min_sentence_chars', 0), ('max_sentence_chars', 1),
-                         ('merge_gap', 0), ('target_window', 0),
+    check_sentence_settings(entries, where, problems, warnings)
+    for key, minimum in (('merge_gap', 0), ('target_window', 0),
                          ('min_passage_sentences', 1), ('align_context', 0)):
-        if key in entries:
-            value = entries[key]
-            if not (_whole(value) and value >= minimum):
-                kind = 'a positive integer' if minimum else 'a non-negative integer'
-                problems.append(f'{where}["{key}"] must be {kind}, got {value!r}')
-
-    low = entries.get('min_sentence_chars', DEFAULTS['min_sentence_chars'])
-    high = entries.get('max_sentence_chars', DEFAULTS['max_sentence_chars'])
-    if _whole(low) and _whole(high) and 1 <= high < low:
-        warnings.append(f'{where}["max_sentence_chars"] ({high}) is below '
-                        f'{where}["min_sentence_chars"] ({low}), so every sentence long enough '
-                        'to keep is wrapped')
+        _check_whole(entries, key, minimum, where, problems)
 
     if 'threshold' in entries:
         value = entries['threshold']
@@ -180,9 +205,6 @@ def check_config(config, check_paths, problems, warnings):
                             f'got {value!r}')
     if 'align' in entries and not isinstance(entries['align'], bool):
         problems.append(f'{where}["align"] must be true or false, got {entries["align"]!r}')
-
-    if 'sentence_split' in entries:
-        _compiles(entries['sentence_split'], f'{where}["sentence_split"]', problems)
 
     patterns = entries.get('location_patterns')
     if patterns is not None:

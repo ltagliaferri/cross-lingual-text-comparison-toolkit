@@ -27,6 +27,8 @@ def _full_config():
                         "work": "l", "language": "en", "groups": ["V1"]},
             "other": {"type": "single_file", "path": "other.txt", "author": "b",
                       "work": "o", "language": "fr"},
+            "other_b": {"type": "single_file", "path": "other_b.txt", "author": "b",
+                        "work": "ob", "language": "fr"},
         },
         "study": {
             "single_work_corpus": "work", "collection_corpus": "letters",
@@ -44,19 +46,21 @@ def _full_config():
         },
         "stylometry": {"groups": {"g": ["work"], "h": ["letters:V1"]}},
         "parallel_passages": {"source": "other", "targets": ["work", "letters"]},
+        "departures": {"pairs": [{"translation": "work", "source": "other",
+                                  "null": "other_b"}]},
     }
 
 
 def _all_requires():
     from cross_lingual_toolkit import (
         adjective_window, analysis_a_umap, analysis_b_topics, cross_corpus_dependency,
-        cross_corpus_frequency, dependency_parsing, embed_corpus, lexical_richness,
-        parallel_passages, stylometry, term_frequency,
+        cross_corpus_frequency, departures, dependency_parsing, embed_corpus,
+        lexical_richness, parallel_passages, stylometry, term_frequency,
     )
     return [m.REQUIRES for m in (
         adjective_window, analysis_a_umap, analysis_b_topics, cross_corpus_dependency,
-        cross_corpus_frequency, dependency_parsing, embed_corpus, lexical_richness,
-        parallel_passages, stylometry, term_frequency)]
+        cross_corpus_frequency, departures, dependency_parsing, embed_corpus,
+        lexical_richness, parallel_passages, stylometry, term_frequency)]
 
 
 @pytest.mark.parametrize("require", _all_requires())
@@ -264,6 +268,7 @@ def test_template_config_is_structurally_valid():
 def _disk_config(tmp_path):
     (tmp_path / "work.txt").write_text("text", encoding="utf-8")
     (tmp_path / "other.txt").write_text("texte", encoding="utf-8")
+    (tmp_path / "other_b.txt").write_text("autre texte", encoding="utf-8")
     (tmp_path / "letters" / "V1").mkdir(parents=True)
     (tmp_path / "letters" / "V1" / "1.txt").write_text("a letter", encoding="utf-8")
     cfg = _full_config()
