@@ -22,7 +22,6 @@ Outputs:
   visualizations/parallel_passages.png
 """
 
-import csv
 import os
 import re
 import unicodedata
@@ -32,8 +31,9 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
-from .corpus import (_check_list, _dict_entries, config_entries, ensure_output_dirs,
-                     load_source_corpus, run_cli)
+from .corpus import (_check_list, _check_whole, _dict_entries, _round, _whole,  # noqa: F401
+                     _write_csv, config_entries, ensure_output_dirs, load_source_corpus,
+                     run_cli)
 from .embed import _hard_wrap, embed_chunks, get_model
 
 DEFAULT_EMBEDDING_MODEL = 'sentence-transformers/LaBSE'
@@ -85,11 +85,6 @@ def settings(config):
     return s
 
 
-def _whole(value):
-    return (isinstance(value, int) and not isinstance(value, bool)) or \
-        (isinstance(value, float) and value.is_integer())
-
-
 def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -105,15 +100,6 @@ def _compiles(pattern, where, problems):
         problems.append(f'{where} is not a valid regular expression: {e}')
         return False
     return True
-
-
-def _check_whole(entries, key, minimum, where, problems):
-    if key in entries:
-        value = entries[key]
-        if not (_whole(value) and value >= minimum):
-            kind = {0: 'a non-negative integer', 1: 'a positive integer'}.get(
-                minimum, f'an integer of at least {minimum}')
-            problems.append(f'{where}["{key}"] must be {kind}, got {value!r}')
 
 
 def check_sentence_settings(entries, where, problems, warnings):
@@ -443,18 +429,6 @@ def align(n_source, n_target, sim, skip_penalty):
 # ---------------------------------------------------------------------------
 # The script
 # ---------------------------------------------------------------------------
-
-def _write_csv(path, header, rows):
-    with open(path, 'w', newline='', encoding='utf-8') as f:
-        writer = csv.writer(f)
-        writer.writerow(header)
-        writer.writerows(rows)
-    print(f'  Saved {path}')
-
-
-def _round(x):
-    return '' if x is None or (isinstance(x, float) and np.isnan(x)) else round(float(x), 4)
-
 
 def _span_label(first, last):
     return first if first == last else f'{first} – {last}'

@@ -58,6 +58,7 @@ xlt-analysis-topics = "cross_lingual_toolkit.analysis_b_topics:main"
 xlt-stylometry = "cross_lingual_toolkit.stylometry:main"
 xlt-parallel-passages = "cross_lingual_toolkit.parallel_passages:main"
 xlt-departures = "cross_lingual_toolkit.departures:main"
+xlt-marker-rates = "cross_lingual_toolkit.marker_rates:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
