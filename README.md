@@ -48,7 +48,7 @@ over `output.root`.
 | `corpus.py` | *(library, no CLI)* | Config-driven text loading, tokenization, stopwords, config validation |
 | `metrics.py` | *(library, no CLI)* | Corpus-independent measures (TTR/MATTR, Dunning G², cluster counts, dependency-label variants) — no plotting or NLP imports |
 | `embed.py` | *(library, no CLI)* | Chunking, embedding, similarity/permutation-test helpers, embedded-corpus registry |
-| `embed_corpus.py` | `xlt-embed-corpus` | Builds chunked corpus JSON + cached embeddings for every corpus in the config — run first |
+| `embed_corpus.py` | `xlt-embed-corpus` | Builds chunked corpus JSON + cached embeddings for every corpus in the config — needed only by `analysis_a_umap.py` and `analysis_b_topics.py` |
 | `term_frequency.py` | `xlt-term-frequency` | Normalized frequency of configured term clusters: single work vs. dated collection |
 | `lexical_richness.py` | `xlt-lexical-richness` | Type-token ratio and MATTR (moving-average TTR) |
 | `adjective_window.py` | `xlt-adjective-window` | Adjectives co-occurring within a token window of configured anchor terms (spaCy) |
@@ -60,6 +60,8 @@ over `output.root`.
 | `stylometry.py` | `xlt-stylometry` | Same-language stylometry: most-frequent-word Delta between groups, leave-one-out attribution, General Imposters verification, rolling Delta |
 | `parallel_passages.py` | `xlt-parallel-passages` | Cross-lingual parallel-passage search: best match for every source sentence in the target corpora, merged into passages and aligned sentence by sentence |
 | `departures.py` | `xlt-departures` | Translator departures behind a closeness gate: is a translation close enough to its source (against an unrelated null) to compare sentence by sentence or episode by episode, and what it adds, drops or rewrites beyond a literal control |
+| `marker_rates.py` | `xlt-marker-rates` | Rates per 10,000 words of short marker words and phrases (hedges, glosses, interjections, ...) in groups of corpora, with bootstrap CIs, permutation tests between groups and every hit in context |
+| `markers.py` | *(library, no CLI)* | Marker phrase/regex matching shared by `xlt-departures` and `xlt-marker-rates` |
 
 ## Method
 
@@ -493,7 +495,8 @@ For such markers write the entry as a regular expression prefixed with
 
 A `re:` entry is compiled case-insensitively and matched against the NFC
 text with no word boundaries added (the pattern supplies its own, e.g.
-`\b`). Whole matches are counted, so capture groups do not change the
+`\b`); an inline `(?-i:...)` group makes part of a pattern
+case-sensitive (`re:(?-i:\bAb)\b` matches "Ab" but not "ab"). Whole matches are counted, so capture groups do not change the
 count. Markers are counted over a unit's sentences (in episode mode, a
 whole text's) put one sentence per line, and the pattern is compiled
 multiline, so `^` and `$` match at the start and end of each sentence,
@@ -550,6 +553,171 @@ content, not another translation of the same source; and small counts
 are illustrations, not measurements. Sentence-mode
 alignment of whole texts is quadratic in the number of sentences.
 
+**Marker rates** (`marker_rates.py`). Small sets of short words and
+phrases (hedges, glosses, interjections, vocatives) can show a
+translator's or editor's habits of wording that embedding distances are
+not designed to measure, but the frequency
+scripts cannot count them: they match single tokens after stopword
+removal, which drops exactly these words. `xlt-marker-rates` counts
+them (no stopword removal, no lemmatising) in each
+corpus's raw text as the corpus reader loads it (a collection's items in
+order), with the same matching as `departures` markers: plain phrases
+case-insensitively on word boundaries, multi-word phrases across any
+whitespace (including line breaks), `re:<pattern>` entries as
+case-insensitive regular expressions with no boundaries added (`^` and
+`$` are the start and end of a line of the file; an inline `(?-i:...)`
+group makes part of a pattern case-sensitive), NFC, soft hyphens
+removed; see **Translator departures** above. An occurrence matched by
+several entries of one marker type (a phrase and a `re:` entry for the
+same words, say) is counted once: the longest match from the earliest
+start. The base of every rate is the number of words: a word is a run of
+letters (combining marks and joiners included); digits, punctuation,
+apostrophes and hyphens separate words, so "isn't" and "well-known" are
+two words each; one-letter words count; `keep_short_tokens` and stopword
+lists have no effect on this command. It needs only the core install.
+
+Words are separated by spaces and punctuation, so text written without
+spaces between words (Chinese, Japanese, Thai) has a meaningless word
+count and rates: a clause is one "word". Phrase entries match only
+between non-letter characters, so such text needs pre-segmentation
+(spaces between words); `re:` entries can match inside it, but the base
+is still wrong. A group gets a warning at the top of the summary when
+at least 30% of its letters are Han, Hiragana, Katakana, Thai, Lao, Khmer
+or Myanmar and fewer than half of its runs of those letters between
+spaces have 4 letters or fewer, not counting combining marks such as
+Thai and Lao vowel and tone marks or Khmer and Myanmar dependent vowels
+and stacking signs (line breaks do not end a run, so short lines join up;
+punctuation cuts such text into short "words", so word length alone does
+not show it; in text already segmented with spaces, most runs are that
+short), or when it has at least 20 words and its
+mean word is longer than 15 characters.
+
+Groups are what get compared. A group is one or more corpora in one
+language, pooled into one word stream in the order listed; by default
+every corpus is its own group. To compare narration with each speaker's
+speech, supply them as separate corpora (the toolkit does not extract
+quotations). Each group's stream is cut into chunks of `chunk_words`
+words; a final chunk of fewer than `chunk_words` / 2 words that is not
+the only chunk is merged into the one before, so chunks hold 0.5 to 1.5
+times `chunk_words`. The 95% confidence interval is the
+percentile interval over `bootstrap` resamplings of the group's chunks
+with replacement. A group with fewer than 30 chunks gets a warning: with
+this few, the 95% interval covers the true rate less often than 95%
+(roughly 75-85% for a bursty marker in 8-24 chunks); with bursty
+markers coverage is still below 95% (roughly 88-91% in simulation) for
+groups of 30-60 chunks, though no warning is given. A count below
+`min_count_warning` (including 0) gets the exact two-sided Poisson
+(Garwood) 95% interval instead, `chi2.ppf(0.025, 2k) / 2` (0 for k = 0)
+to `chi2.ppf(0.975, 2k + 2) / 2` per `words` × 10,000, which treats
+words as independent. A comparison's
+two-sided permutation p uses the studentized rate difference, the
+difference of the two rates divided by its standard error estimated from
+each group's chunks (variance of a rate r = sum(c) / sum(w) over n chunks:
+n / (n - 1) × sum((c - r w)²) / sum(w)²); it pools the
+two groups' chunks and relabels them `permutations` times, each group
+keeping its number of chunks (p = (1 + relabellings with |t| at least the
+observed |t|) / (1 + `permutations`)). The difference also gets a 95%
+percentile interval over `bootstrap` resamplings, each group's chunks
+resampled independently. The p needs 2 or more chunks in each group;
+the interval needs 30 or more (with fewer, a bootstrap of the chunks
+gives an interval far too narrow, so it is left blank and the summary
+says why). Seeds
+are derived from `seed` and the group and marker names, so reordering
+groups or marker types in the config does not change any interval or p.
+
+Config keys:
+
+| Key | Meaning | Default |
+|---|---|---|
+| `markers` | `{marker_type: {language_code: [phrase or "re:pattern", ...]}}`, the same format as `departures` `markers`. A group's language picks its forms; a group whose language has no forms for a type is reported as "not counted" for it, not as zero | required |
+| `groups` | `{group_name: [corpus_id, ...]}`; the corpora of a group must share one language | one group per corpus, named by its id |
+| `comparisons` | list of `[group_a, group_b]` pairs to compare; the two groups of a pair must not share a corpus (and two corpus ids reading the same file get a warning) | none |
+| `chunk_words` | words per chunk, the unit the bootstrap resamples and the permutation test relabels (positive integer) | 500 |
+| `bootstrap` | bootstrap resamplings for the CI (positive integer) | 2000 |
+| `permutations` | relabellings for the permutation p (positive integer) | 2000 |
+| `seed` | random seed (non-negative integer) | 0 |
+| `min_count_warning` | a count below this is flagged `small` (non-negative integer) | 5 |
+
+Outputs (all written on every run, header-only when empty):
+`results/marker_rates.csv` (one row per group and marker type:
+`group, marker, language, counted, count, words, chunks, per10k, ci_low,
+ci_high, small`; `counted` is `no`, with `count`, the rate and the CI
+blank, when the group's language has no forms for the type; the rate and
+the CI are blank when the group has no words; the CI is blank when the
+group has one chunk; for a count below `min_count_warning` (or of 0) in
+2 or more chunks the CI is the exact Poisson interval above, two-sided
+also for a count of 0 (`ci_low` 0, `ci_high` 3.69 / `words` × 10,000);
+and `small`
+is `yes` when `count` is below `min_count_warning`),
+`results/marker_comparisons.csv` (one row per configured pair and marker
+type: `group_a, group_b, marker, language_a, language_b, count_a,
+words_a, per10k_a, count_b, words_b, per10k_b, rate_ratio,
+difference_per10k, difference_ci_low, difference_ci_high, permutation_p,
+permutation_p_holm, chunks_a, chunks_b, small`; `rate_ratio` is
+a / b, blank when b's rate is 0; `difference_ci_low` and
+`difference_ci_high` are the 95% interval of the difference per 10k;
+`permutation_p_holm` is the p Holm-adjusted over all the p values of the
+run, since with many marker types and pairs some p fall below 0.05 by
+chance (the smallest possible adjusted p is the number of p values /
+(`permutations` + 1), so with 199 relabellings and 20 p values none can
+fall below 0.10; the summary prints this floor); `small` is `yes` when either count is below `min_count_warning`;
+the numbers are blank when either side
+is not counted, the rates, ratio, difference, interval and p are blank
+when either side has no words, the interval and p are blank when
+either side has fewer than 2 chunks, and the interval is blank when
+either side has fewer than 30), `results/marker_hits.csv` (one row per match: `group,
+corpus, item, marker, language, chunk, match, left_context,
+right_context`, with about 60 characters of context either side,
+whitespace collapsed; `item` is a collection item's `<group>/<file name
+without extension>` (just the file name for a collection without
+`groups`), blank for a single file; `chunk` is the chunk number
+within the group, counted from 1) and `results/marker_rates_summary.txt`
+(warnings first: groups with no words, one chunk, fewer than 30 chunks
+or text that looks unsegmented, then the small counts,
+then the rates and comparisons in words, with the number of p values
+computed, then the caveats below).
+
+A worked example with invented texts. Two corpora in English, a
+narrator's chapters and the characters' speech from the same book, kept
+as separate files:
+
+```json
+"marker_rates": {
+  "markers": {
+    "hedge": {"en": ["perhaps", "it seems", "re:\\bsort\\s+of\\b"]},
+    "gloss": {"en": ["that is", "namely"]}
+  },
+  "groups": {"narration": ["book_narration"], "speech": ["book_speech"]},
+  "comparisons": [["narration", "speech"]],
+  "chunk_words": 500
+}
+```
+
+If `book_narration` has 40,000 words with 120 hedges and `book_speech`
+12,000 words with 9, the rates are 30.0 and 7.5 per 10k (ratio 4.0,
+difference 22.5 per 10k), from 80 and 24 chunks. That difference says
+the narration hedges more, not that two hands are at work: see the
+first caveat. Before reading anything into the 120, open
+`marker_hits.csv` and check that each "sort of" is a hedge and not
+"a sort of tool".
+
+Caveats, stated plainly:
+
+- **Rates in different genres are not comparable.** Hedges and similar
+  markers can be several times more frequent in a writer's narration
+  than in the same writer's reported speech, so compare speech with
+  speech and narration with narration.
+- **A marker can be ambiguous** (a phrase that is a gloss in one place
+  and an ordinary clause in another), so read `marker_hits.csv` before
+  trusting a rate, and narrow an ambiguous phrase with a `re:` entry.
+- **Small counts are shown as such** (`small`, and first in the
+  summary), and a CI from few chunks is rough.
+- **The permutation p treats chunks as the unit** and is approximate
+  when a group has few chunks or the marker comes in bursts, so read it
+  as a screen. The interval of the difference is rougher still: it is
+  blank when a group has fewer than 30 chunks, and only approximate
+  above that.
+
 **Counting.** Configured terms, forms, lemmas and stopwords are matched
 case-insensitively and after Unicode NFC normalization, exactly as the
 text is tokenized (lowercase, NFC, split on anything that is not a
@@ -604,7 +772,8 @@ Top-level keys:
   rather than guess).
 - `term_frequency_clusters`, `adjective_anchor_terms`, `dependency_agents`,
   `cross_corpus_concept_clusters`, `cross_corpus_dependency`,
-  `topic_modeling`, `stylometry`, `parallel_passages`, `departures` — the domain-specific term lists and settings each script needs. All
+  `topic_modeling`, `stylometry`, `parallel_passages`, `departures`,
+  `marker_rates` — the domain-specific term lists and settings each script needs. All
   keys inside these are your own vocabulary, not fixed categories.
 - `colors`, `chunking`, `embedding_model`, `output` — cosmetic/pipeline
   defaults, all optional (`embedding_model` defaults to
@@ -706,14 +875,22 @@ referenced in `corpora[...]['path']`), and `--output-root path/to/output`.
      (see **Parallel-passage search** above).
    - `departures.py` reads only its `departures` section (see
      **Translator departures** above).
+   - `marker_rates.py` reads only its `marker_rates` section (see
+     **Marker rates** above).
    - `embed_corpus.py` embeds every entry in `corpora`;
      `analysis_a_umap.py` plots the corpora beyond the two compared ones
      as context.
 5. **Point at your files:** set `corpus_root` in the config, or pass
    `--corpus-root /path/to/your/texts` at runtime — your texts don't need
    to live inside this repo.
-6. **Run `embed_corpus.py` first** (see **Usage** below) — every other
-   script reads from the embeddings it caches. A cached
+6. **Run `embed_corpus.py` first if you use UMAP analysis or topic
+   modelling** (see **Usage** below): `analysis_a_umap.py` and
+   `analysis_b_topics.py` read the embeddings it caches. Parallel passages
+   and departures embed their own sentences into separate caches, so they
+   need the embeddings install but not `embed_corpus.py`. Term frequency,
+   lexical richness, adjective window, dependency parsing, cross-corpus
+   dependency, cross-corpus frequency, stylometry and marker rates run
+   without embeddings. A cached
    `embeddings/<corpus_id>.npy` is reused only if the hash in the
    `.npy.key` file next to it matches the current chunk texts and
    `embedding_model`, so changing a text, the `chunking` settings or the
@@ -724,11 +901,11 @@ referenced in `corpora[...]['path']`), and `--output-root path/to/output`.
 
 The core install is small — matplotlib, numpy, scipy, scikit-learn — and
 covers `term_frequency.py`, `lexical_richness.py`,
-`cross_corpus_frequency.py` and `stylometry.py`. The model-heavy stacks are extras, so add
+`cross_corpus_frequency.py`, `stylometry.py` and `marker_rates.py`. The model-heavy stacks are extras, so add
 only what your analysis needs:
 
 ```bash
-pip install -e .                  # core: frequency, lexical richness, stylometry
+pip install -e .                  # core: frequency, lexical richness, stylometry, marker rates
 pip install -e ".[embeddings]"    # + embed_corpus, analysis_a_umap, parallel_passages, departures
 pip install -e ".[parsing]"       # + adjective_window, both dependency scripts
 pip install -e ".[topics]"        # + analysis_b_topics
@@ -756,7 +933,7 @@ the models your own `languages` section names.)
 ## Usage
 
 ```bash
-xlt-embed-corpus --config path/to/your_study.json --corpus-root /path/to/your/corpus        # run first
+xlt-embed-corpus --config path/to/your_study.json --corpus-root /path/to/your/corpus        # before UMAP / topics
 xlt-analysis-umap --config path/to/your_study.json --corpus-root /path/to/your/corpus
 xlt-analysis-topics --config path/to/your_study.json --corpus-root /path/to/your/corpus
 # ...etc — see the command column in the script table above; all accept --config and --corpus-root
@@ -783,7 +960,8 @@ stopword resolution, chunking and parser splitting, the embedding cache,
 the permutation test, Dunning G², TTR/MATTR, Burrows's and Cosine
 Delta, General Imposters, parallel-passage matching, run merging and
 sentence alignment, the departures gate (order test, modes, unit
-typing, markers, episodes), dependency-label and context-window helpers — plus end-to-end runs of the model-free analyses
+typing, markers, episodes), marker rates (word counts, chunking, bootstrap CIs,
+permutation p), dependency-label and context-window helpers — plus end-to-end runs of the model-free analyses
 over a small synthetic two-language corpus (the parallel-passage search
 and the departures command with a stub embedding model), the spaCy/Stanza extraction
 code driven by stub pipelines, and the CLI wrappers' error reporting and

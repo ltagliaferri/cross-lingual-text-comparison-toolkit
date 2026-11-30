@@ -52,18 +52,17 @@ Outputs:
 """
 
 import os
-import re
-import unicodedata
 
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
-from .corpus import (WORD_MARKS, _check_list, _dict_entries, config_entries,
+from .corpus import (_check_list, _dict_entries, config_entries,
                      ensure_output_dirs, keep_short_tokens, load_source_corpus, run_cli,
                      tokenize)
 from .embed import embed_chunks, get_model
+from .markers import check_markers, compile_markers, count_markers
 from .parallel_passages import (DEFAULT_EMBEDDING_MODEL, SENTENCE_KEYS, _check_whole,
                                 _encode, _number, _round, _write_csv, align,
                                 check_sentence_settings, corpus_sentences, normalize_rows,
@@ -91,8 +90,6 @@ PAIR_KEYS = ('translation', 'source', 'null', 'literal')
 
 UNIT_TYPES = ('kept', 'rewrite', 'addition', 'omission')
 REWRITE_FLOORS = ('null', 'literal')
-REGEX_PREFIX = 're:'
-SOFT_HYPHEN = '\u00ad'
 
 CAVEATS = [
     'Caveats:',
@@ -262,45 +259,9 @@ def check_config(config, check_paths, problems, warnings):
 
     markers = entries.get('markers')
     if markers is not None:
-        if not isinstance(markers, dict):
-            problems.append(f'{where}["markers"] must be an object '
-                            '{marker_type: {language_code: [phrases]}}')
-        else:
-            declared = {c.get('language') for c in corpora.values()}
-            for marker, by_lang in config_entries(markers).items():
-                key = f'{where}["markers"]["{marker}"]'
-                if not isinstance(by_lang, dict):
-                    problems.append(f'{key} must be an object {{language_code: [phrases]}}')
-                    continue
-                for lang, phrases in config_entries(by_lang).items():
-                    if (_check_list(phrases, f'{key}["{lang}"]', problems) is False
-                            and not isinstance(phrases, list)):
-                        continue
-                    # the strings of a list with bad items are still checked
-                    for entry in phrases:
-                        if not isinstance(entry, str):
-                            continue
-                        entry = unicodedata.normalize('NFC', entry).strip()
-                        if not entry.startswith(REGEX_PREFIX):
-                            if entry[:len(REGEX_PREFIX)].lower() == REGEX_PREFIX:
-                                warnings.append(f'{key}["{lang}"]: {entry!r} is matched as a '
-                                                f'plain phrase; the regex prefix is lowercase '
-                                                f'"{REGEX_PREFIX}"')
-                            continue
-                        pattern = entry[len(REGEX_PREFIX):]
-                        try:
-                            if not pattern:
-                                raise re.error('empty pattern')
-                            compiled = re.compile(pattern, re.IGNORECASE | re.MULTILINE)
-                        except re.error as e:
-                            problems.append(f'{key}["{lang}"]: {entry!r} is not a valid '
-                                            f'regular expression ({e})')
-                            continue
-                        if compiled.match(''):
-                            problems.append(f'{key}["{lang}"]: {entry!r} matches the empty '
-                                            'string, so it would count matches of nothing')
-                    if lang not in declared:
-                        warnings.append(f'{key}["{lang}"]: no corpus is in language "{lang}"')
+        check_markers(markers, f'{where}["markers"]',
+                      {c.get('language') for c in corpora.values()
+                       if isinstance(c.get('language'), str)}, problems, warnings)
     return used
 
 
@@ -640,50 +601,6 @@ def choose_floor(s, units, lit_units=None, nul_units=None):
     return floor, (f'Rewrite floor (literal): the {q:g} quantile of the translation\'s own '
                    f'aligned-unit similarities, {floor:.3f} (no usable literal control, so a '
                    'fixed share of units is called rewrites by construction)')
-
-
-def compile_markers(markers, language):
-    """
-    {marker_type: [compiled regexes]} for `language`. Plain phrases make
-    one regex: any of them, case-insensitive, NFC, soft hyphens removed,
-    on word boundaries (letters and in-word marks), whitespace inside a
-    phrase matching any whitespace. Each "re:<pattern>" entry is its own
-    regex, compiled case-insensitively and multiline (count_markers() puts
-    each sentence on its own line, so ^ and $ are a sentence's start and
-    end, and also the wrap points of a sentence longer than
-    max_sentence_chars), with no boundaries added. The prefix is lowercase
-    "re:" only. Marker types with no entries in `language` match nothing.
-    """
-    out = {}
-    word = rf'[\w{WORD_MARKS}]'
-    for marker, by_lang in markers.items():
-        entries = [unicodedata.normalize('NFC', p).replace(SOFT_HYPHEN, '').strip()
-                   for p in by_lang.get(language, [])]
-        regexes = sorted({p[len(REGEX_PREFIX):] for p in entries
-                          if p.startswith(REGEX_PREFIX) and len(p) > len(REGEX_PREFIX)})
-        phrases = sorted({p for p in entries if p and not p.startswith(REGEX_PREFIX)},
-                         key=len, reverse=True)
-        out[marker] = [re.compile(r, re.IGNORECASE | re.MULTILINE) for r in regexes]
-        if phrases:
-            body = '|'.join(r'\s+'.join(re.escape(w) for w in p.split()) for p in phrases)
-            out[marker].insert(0, re.compile(rf'(?<!{word})(?:{body})(?!{word})',
-                                             re.IGNORECASE))
-    return out
-
-
-def count_markers(patterns, text):
-    """
-    {marker_type: number of non-overlapping, non-empty whole matches in
-    `text` (a string, or a list of sentences, joined one per line; NFC,
-    soft hyphens removed)}, summed over the type's regexes.
-    """
-    if not isinstance(text, str):
-        text = '\n'.join(text)
-    text = unicodedata.normalize('NFC', text).replace(SOFT_HYPHEN, '')
-    # zero-length matches are skipped (validation rejects patterns that match
-    # the empty string; this guards the ones that match it only in context)
-    return {m: sum(sum(1 for x in p.finditer(text) if x.end() > x.start()) for p in ps)
-            for m, ps in patterns.items()}
 
 
 def unit_markers(unit_texts, side_patterns, source_patterns):

@@ -18,8 +18,10 @@ the same run from a clone as from a plain `pip install`:
 """
 
 import argparse
+import csv
 import glob
 import json
+import math
 import os
 import re
 import sys
@@ -161,7 +163,8 @@ _MINIMUM_INT_SETTINGS = (
 # Settings sections that must be JSON objects when present.
 _SETTINGS_SECTIONS = ('output', 'chunking', 'lexical_richness', 'analysis',
                       'adjective_window', 'dependency_parsing', 'topic_modeling',
-                      'stylometry', 'parallel_passages', 'departures')
+                      'stylometry', 'parallel_passages', 'departures',
+                      'marker_rates')
 
 
 def _check_list(value, where, problems):
@@ -185,6 +188,36 @@ def _dict_entries(section):
     if not isinstance(section, dict):
         return {}
     return {k: v for k, v in config_entries(section).items() if isinstance(v, dict)}
+
+
+def _whole(value):
+    return (isinstance(value, int) and not isinstance(value, bool)) or \
+        (isinstance(value, float) and value.is_integer())
+
+
+def _check_whole(entries, key, minimum, where, problems):
+    if key in entries:
+        value = entries[key]
+        if not (_whole(value) and value >= minimum):
+            kind = {0: 'a non-negative integer', 1: 'a positive integer'}.get(
+                minimum, f'an integer of at least {minimum}')
+            problems.append(f'{where}["{key}"] must be {kind}, got {value!r}')
+
+
+def _write_csv(path, header, rows):
+    with open(path, 'w', newline='', encoding='utf-8') as f:
+        writer = csv.writer(f)
+        writer.writerow(header)
+        writer.writerows(rows)
+    print(f'  Saved {path}')
+
+
+def _round(x):
+    """A number rounded to 4 places for a CSV cell; '' for None or NaN (numpy scalars included)."""
+    if x is None:
+        return ''
+    x = float(x)
+    return '' if math.isnan(x) else round(x, 4)
 
 
 def _check_section(config, name, langs, problems):
@@ -359,6 +392,9 @@ def _check_requirements(config, require, check_paths, problems, warnings):
         elif name == 'departures':
             from .departures import check_config as check_departures
             used_corpora.extend(check_departures(config, check_paths, problems, warnings))
+        elif name == 'marker_rates':
+            from .marker_rates import check_config as check_marker_rates
+            used_corpora.extend(check_marker_rates(config, check_paths, problems, warnings))
         else:
             _check_section(config, name, cross_langs, problems)
 

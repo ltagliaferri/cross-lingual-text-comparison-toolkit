@@ -237,6 +237,21 @@
     }
   },
 
+  "marker_rates": {
+    "_comment": "Used by marker_rates.py (xlt-marker-rates): rates per 10,000 words of short marker words and phrases (hedges, glosses, interjections, vocatives, ...) in groups of corpora. markers (required) has the same format and matching as departures markers: {marker_type: {language_code: [phrase or \"re:pattern\"]}}, matched over the raw text with no stopword removal or lemmatising; a corpus whose language has no forms for a type gets \"not counted\" for it, not zero. groups: {group_name: [corpus_id, ...]}, one language per group (default: one group per corpus); to compare narration with each speaker's speech, supply them as separate corpora. An occurrence matched by several entries of one type counts once (the longest match from the earliest start). The base of every rate is the number of words: a word is a run of letters; digits, punctuation, apostrophes and hyphens separate words, so \"isn't\" and \"well-known\" are two words each; one-letter words count; keep_short_tokens and stopword lists have no effect here. Text written without spaces between words (Chinese, Japanese, Thai) needs spaces between words first, or its word count and rates are not meaningful and phrases may not match; a group is warned when at least 30% of its letters are in such a script (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar) with fewer than half of its runs of those letters between spaces (line breaks do not end a run) 4 letters or shorter, combining marks (Thai vowel and tone marks, Khmer stacking signs, ...) not counted, or when its mean word is longer than 15 characters. re: entries are case-insensitive; an inline (?-i:...) group makes part of one case-sensitive. Each group's text is cut into chunks of chunk_words (500) words, a final chunk under half that size merged into the one before; the 95% CI comes from bootstrap (2000) resamplings of the chunks (blank for a group of one chunk; for a count below min_count_warning, including 0, the exact two-sided Poisson interval), and a group under 30 chunks is warned that its CI covers less than 95%. Each pair in comparisons ([[group_a, group_b], ...], default none; the two groups must not share a corpus) gets a two-sided permutation p of the studentized rate difference from permutations (2000) relabellings of the pooled chunks, a Holm-adjusted p over the run, and a bootstrap 95% interval of the difference (the p needs 2 or more chunks per group and the interval 30 or more; read the p as a screen, the interval as rough); seed (0), combined with the group and marker names, so config order does not matter. A count below min_count_warning (5) is flagged small, in rates and comparisons. Compare like with like: marker rates differ several-fold between narration and reported speech. Read results/marker_hits.csv before trusting a rate: markers are often ambiguous.",
+    "markers": {
+      "hedge": {"en": ["perhaps", "it seems", "re:\\bsort\\s+of\\b"], "fr": ["peut-être"]},
+      "gloss": {"en": ["that is", "namely"], "fr": ["c'est-à-dire"]}
+    },
+    "groups": {"single_work": ["author_a_work"], "collection": ["author_a_collection"]},
+    "comparisons": [["single_work", "collection"]],
+    "chunk_words": 500,
+    "bootstrap": 2000,
+    "permutations": 2000,
+    "seed": 0,
+    "min_count_warning": 5
+  },
+
   "topic_modeling": {
     "_comment": "Used by analysis_b_topics.py. min_topic_size is the smallest number of chunks BERTopic will call a topic — lower it for small corpora (minimum 2). The remaining keys are language codes; extra_stopwords supplements load_stopwords(), keep_stopwords exempts specific words from removal.",
     "min_topic_size": 8,

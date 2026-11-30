@@ -787,8 +787,8 @@ def test_zero_length_matches_are_not_counted():
 
 def test_soft_hyphens_do_not_break_markers():
     pat = dep.compile_markers({'m': {'la': ['scilicet']}}, 'la')
-    assert dep.count_markers(pat, 'sci­licet') == {'m': 1}
-    pat = dep.compile_markers({'m': {'la': ['sci­licet']}}, 'la')
+    assert dep.count_markers(pat, 'sci\u00adlicet') == {'m': 1}
+    pat = dep.compile_markers({'m': {'la': ['sci\u00adlicet']}}, 'la')
     assert dep.count_markers(pat, 'scilicet') == {'m': 1}
 
 
@@ -980,3 +980,10 @@ def test_shared_group_embeddings_give_the_same_units_and_floor():
     assert dep.null_units(model, null, t_groups, n, s) == old_null
     assert dep.rewrite_floor(old_null, 0.95) == dep.rewrite_floor(
         dep.null_units(model, null, t_groups, n, s), 0.95)
+
+
+def test_a_list_valued_corpus_language_with_markers_is_a_problem_not_a_crash():
+    config = _config()
+    config['corpora']['tr']['language'] = ['it']
+    with pytest.raises(ValueError, match=r'corpora\["tr"\]\["language"\] must be a string'):
+        _validate(config)
