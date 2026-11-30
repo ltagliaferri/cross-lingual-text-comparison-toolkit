@@ -21,19 +21,16 @@ a PR) if one of them matters for your study.
   threshold; a user-set one could be added.
 - **Character mapping before tokenizing (`char_map`).** Transcriptions
   of the same author can differ in spelling conventions that carry no
-  stylistic signal. In the Catherine of Siena study, Libro Terzo and the
-  Dialogo accent final vowels acute (*perché, né, sé*) while the other Libri
-  use grave (*perchè, nè, sè*). Libro Sesto uses an older orthography
-  (*et*, *Christo*, *Jesù*). Stylometry uses the most frequent words, which
-  are exactly these function words, so the convention alone made Libro
-  Terzo look like a separate style and Libro Sesto separate perfectly.
-  Separately, the bundled Italian stopword list now lists both accent forms
-  of each word. A per-language `char_map` (e.g. `{"é": "è", "á": "à"}`)
-  and an optional word-level `word_map` (e.g. `{"et": "e", "christo":
-  "cristo"}`) would be applied after NFC normalization and before
-  tokenizing, in every analysis, with the replacements counted and
-  reported. Until then, normalize copies of the texts first (the study did
-  this in a standalone `normalize.py`).
+  stylistic signal (for example acute versus grave accents on final
+  vowels, or an older orthography in one edition). Stylometry uses the
+  most frequent words, which are exactly these function words, so a
+  convention alone can make one text look like a separate style. The
+  bundled Italian stopword list already lists both accent forms of each
+  word. A per-language `char_map` (e.g. `{"é": "è"}`) and an optional
+  word-level `word_map` (e.g. `{"et": "e"}`) would be applied after NFC
+  normalization and before tokenizing, in every analysis, with the
+  replacements counted and reported. Until then, normalize copies of the
+  texts first.
 
 ## Robustness
 
@@ -119,16 +116,16 @@ priority order:
    often each passage's nearest neighbour is its translation is the one
    step that is identical for every language pair.
 6. **A first example study, in a distant language family.** The repository
-   ships no corpus at all (the study it was built for is private). A small
+   ships no corpus at all. A small
    public-domain example (English and Chinese, say) with a checked-in config
    and expected outputs would serve three purposes: a template for new users
-   that is not medieval Italian, an integration test for items 1 to 3, and a
+   in a language other than the bundled ones, an integration test for items 1 to 3, and a
    smoke test of the model-dependent paths that the unit tests cannot cover.
 
 Items 1 and 2 are roughly a day's work together. Item 3 is the largest
 and most changes what the toolkit can claim to support.
 
-## New commands proposed (from the November 2026 study work)
+## New commands proposed (2026-11)
 
 Item 1 extends item 5 above (the translation-pair validation command), which
 stays the place for the validation use. The parallel-passage search proposed
@@ -136,10 +133,10 @@ alongside it is done (`xlt-parallel-passages`, PR #10).
 
 1. **Translation alignment and matching (`xlt-validate-pairs` /
    `xlt-align`).** It was prototyped outside the toolkit on 2026-11-18. It
-   matched a 1905 English translation of 70 letters to their Italian
-   originals among 388 files: every letter mapped to a distinct file
-   (scores 0.78–0.94, median margin over the runner-up 0.14), and every
-   checked match was correct. Method: chunk both sides at the configured
+   matched a published English translation of several dozen texts to their
+   originals among a few hundred files: every text mapped to a distinct
+   file, with a clear margin over the runner-up, and every checked match was
+   correct. Method: chunk both sides at the configured
    size. Score a pair (translated text, original) as the mean, over the
    translated text's chunks, of each chunk's best cosine similarity to any
    chunk of the original. This is robust to an abridged translation.
@@ -152,37 +149,32 @@ alongside it is done (`xlt-parallel-passages`, PR #10).
    three sentences per side) can be reused to align it.
 2. **Marker rates (short words and phrases).** Count small sets of
    configured function words and phrases (hedges such as *quasi* or *in
-   certo modo*, glosses such as *id est* or *cioè*, interjections, *volo* /
-   *voglio*) per 10k words, per corpus or group, with equivalents per
+   certo modo*, glosses such as *id est* or *cioè*, interjections) per 10k
+   words, per corpus or group, with equivalents per
    language. The existing cluster counting can't do this:
    `metrics.count_cluster_terms` matches single tokens only, so multi-word
    phrases are impossible, and it counts after stopword removal, which
    drops exactly these words. Needs phrase terms and an option to count
-   over all tokens. In the 2026-11 study these markers separated a
-   translator's voice from his source's (hedges 9.8 against 2.0 per 10k in
-   the reported speech of one author and in her own writing) where the
-   embedding distances could not.
+   over all tokens.
 3. **Narration versus reported speech.** For narrative sources (saints'
    lives, chronicles, novels), a command that extracts direct quotations,
    writes a CSV for hand-labelling speakers (with surrounding context and a
    heuristic guess), reads the labels back, and reports any configured
    measure by speaker, with the narration as one more group. Quote pairing
    must cope with straight quotes and unclosed quotations (pair within a
-   paragraph; an unclosed quote runs to the paragraph's end). In the study
-   a heuristic speaker guess was right only about 63% of the time, so the
-   hand-label round trip is the core of the feature, not an extra. Reported
+   paragraph; an unclosed quote runs to the paragraph's end). A heuristic
+   speaker guess is often wrong in practice, so the hand-label round trip is the core of the feature, not an extra. Reported
    speech by other characters is the needed control: it separates "speech"
    from "this speaker".
 4. **A calibration baseline (`xlt-calibrate`).** Report any distance
    (embedding similarity, Delta, marker rates) between two groups next to
    a reference gap from the user's own data, for example one bilingual
-   author's distance between his two languages, or between two genres in
+   author's distance between their two languages, or between two genres in
    one language. A raw distance between two authors writing in different
-   languages has no scale without it. The planned reference case is Dante's
-   *Convivio* IV against the *Monarchia*: same author and topic, Italian
-   and Latin.
-5. **Method notes (`docs/methods.md`).** No code; corpus-free guidance
-   learned in the 2026-11 study:
+   languages has no scale without it. A good reference case is one author
+   writing on the same topic in two languages.
+5. **More method notes.** `docs/methods.md` now holds eight lessons from
+   calibration runs. Points not yet in it:
    - LaBSE is trained to make translations identical, so it discards the
      habits of expression that authorship rests on. Across languages it
      tracks topic and genre. Use it to find translations and parallels, not

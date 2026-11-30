@@ -971,6 +971,12 @@ involved.
 `tests/test_metrics.py` imports only `cross_lingual_toolkit.metrics`, so
 that half of the suite runs with nothing but `pytest` installed.
 
+## Methods notes
+
+Lessons from calibration runs on cases with known answers (genre dominates
+function-word profiles, low power on short passages, choosing the unit
+of analysis, reading the hits) are in [docs/methods.md](docs/methods.md).
+
 ## Future work
 
 Deferred review items and open questions are listed in
