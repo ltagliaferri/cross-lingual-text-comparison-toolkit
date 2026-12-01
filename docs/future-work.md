@@ -147,15 +147,14 @@ alongside it is done (`xlt-parallel-passages`, PR #10).
    untitled source files. Once a pair is matched, the sentence-by-sentence
    alignment in `parallel_passages.align` (monotonic, groups of one to
    three sentences per side) can be reused to align it.
-2. **Marker rates (short words and phrases).** Count small sets of
-   configured function words and phrases (hedges such as *quasi* or *in
-   certo modo*, glosses such as *id est* or *cioè*, interjections) per 10k
-   words, per corpus or group, with equivalents per
-   language. The existing cluster counting can't do this:
-   `metrics.count_cluster_terms` matches single tokens only, so multi-word
-   phrases are impossible, and it counts after stopword removal, which
-   drops exactly these words. Needs phrase terms and an option to count
-   over all tokens.
+2. **Marker rates (short words and phrases).** Done: `xlt-marker-rates`
+   (PR #13) counts configured words and phrases per 10k words by group,
+   over all tokens, with intervals, permutation tests and every hit written
+   out. Known limits: the warning for text without spaces also fires on
+   correctly segmented one-word-per-line text; the difference interval is
+   left blank when a group has fewer than 30 chunks, where an interval from
+   the test's own standard error would be better; with bursty markers,
+   interval coverage stays below 95% at 30-60 chunks.
 3. **Narration versus reported speech.** For narrative sources (saints'
    lives, chronicles, novels), a command that extracts direct quotations,
    writes a CSV for hand-labelling speakers (with surrounding context and a

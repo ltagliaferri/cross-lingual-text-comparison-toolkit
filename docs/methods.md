@@ -96,6 +96,8 @@ a capitalised form needs an inline `(?-i:...)` group, e.g.
 `re:(?-i:\bWill\b)`; a plain `re:\bWill\b` still matches `will`.
 Before quoting a rate, read a sample of the matches in context for every
 marker and language, and narrow ambiguous forms with a `re:` entry.
+`xlt-marker-rates` writes every match with its context to `marker_hits.csv`
+for this.
 
 ## 7. Small counts and many comparisons
 
@@ -110,6 +112,8 @@ group, a chunk-level permutation p has a floor (2 against 3 chunks allow only
 10 splits, so p cannot fall below about 0.1), so a null result can be
 guaranteed by design. The p is the screen; the interval of the difference is
 rough, or unavailable, when a group has few chunks. Read the hits.
+`xlt-marker-rates` reports the difference interval and a Holm-adjusted p
+(`permutation_p_holm`) for each comparison in `marker_comparisons.csv`.
 
 ## 8. What the source holds fixed
 
