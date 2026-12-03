@@ -150,11 +150,13 @@ alongside it is done (`xlt-parallel-passages`, PR #10).
 2. **Marker rates (short words and phrases).** Done: `xlt-marker-rates`
    (PR #13) counts configured words and phrases per 10k words by group,
    over all tokens, with intervals, permutation tests and every hit written
-   out. Known limits: the warning for text without spaces also fires on
-   correctly segmented one-word-per-line text; the difference interval is
-   left blank when a group has fewer than 30 chunks, where an interval from
-   the test's own standard error would be better; with bursty markers,
-   interval coverage stays below 95% at 30-60 chunks.
+   out. The difference interval is a Welch interval from the test's own
+   standard error. Known limits: the warning for text
+   without spaces also fires on correctly segmented one-word-per-line text
+   (the warning says so); the difference interval is blank when a group has
+   no matches; with bursty markers, the bootstrap interval of a group's own
+   rate covers about 90-94% rather than 95% at 30-60 chunks (in
+   simulation).
 3. **Narration versus reported speech.** For narrative sources (saints'
    lives, chronicles, novels), a command that extracts direct quotations,
    writes a CSV for hand-labelling speakers (with surrounding context and a
@@ -172,20 +174,6 @@ alongside it is done (`xlt-parallel-passages`, PR #10).
    one language. A raw distance between two authors writing in different
    languages has no scale without it. A good reference case is one author
    writing on the same topic in two languages.
-5. **More method notes.** `docs/methods.md` now holds eight lessons from
-   calibration runs. Points not yet in it:
-   - LaBSE is trained to make translations identical, so it discards the
-     habits of expression that authorship rests on. Across languages it
-     tracks topic and genre. Use it to find translations and parallels, not
-     to measure voice.
-   - When author, language and genre coincide (each author wrote in only
-     one language), look for passages that hold one of them fixed. A
-     translation with a known source holds language and writer fixed. Then
-     every departure from the source belongs to the translator.
-   - Compare reported speech against narration only with other speakers'
-     reported speech as a control.
-   - Check OCR against the page images before any analysis. A critical
-     edition's apparatus, running heads, facing-page margins and photos taken
-     at an angle all leak into raw OCR. A hand-"corrected" OCR file can be
-     worse than the raw output.
+5. **More method notes.** Done: folded into `docs/methods.md` (lessons 3,
+   8, 9 and 10).
 

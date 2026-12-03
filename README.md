@@ -590,7 +590,9 @@ and stacking signs (line breaks do not end a run, so short lines join up;
 punctuation cuts such text into short "words", so word length alone does
 not show it; in text already segmented with spaces, most runs are that
 short), or when it has at least 20 words and its
-mean word is longer than 15 characters.
+mean word is longer than 15 characters. Because line breaks do not end a run,
+correctly segmented text in those scripts with one word per line also
+gets the first kind of warning; the warning says so.
 
 Groups are what get compared. A group is one or more corpora in one
 language, pooled into one word stream in the order listed; by default
@@ -617,11 +619,17 @@ n / (n - 1) × sum((c - r w)²) / sum(w)²); it pools the
 two groups' chunks and relabels them `permutations` times, each group
 keeping its number of chunks (p = (1 + relabellings with |t| at least the
 observed |t|) / (1 + `permutations`)). The difference also gets a 95%
-percentile interval over `bootstrap` resamplings, each group's chunks
-resampled independently. The p needs 2 or more chunks in each group;
-the interval needs 30 or more (with fewer, a bootstrap of the chunks
-gives an interval far too narrow, so it is left blank and the summary
-says why). Seeds
+interval, the Welch interval: the difference ± t × sqrt(v_a + v_b),
+with the same standard error as the permutation p and t on
+Welch-Satterthwaite degrees of freedom, so it widens as the chunks get
+fewer. In simulation with a bursty marker and equal rates it covered
+the true difference about 88-99% of the time with 2 to 29 chunks in
+each group and about 92-96% with 30 to 200, as often as a percentile
+bootstrap of the same chunks or more often in every setting tried. It is blank when
+either group does not vary from chunk to chunk (for example, has no
+matches): the interval would take that group's rate as known exactly
+and come out far too narrow.
+The p and the interval need 2 or more chunks in each group. Seeds
 are derived from `seed` and the group and marker names, so reordering
 groups or marker types in the config does not change any interval or p.
 
@@ -653,9 +661,9 @@ is `yes` when `count` is below `min_count_warning`),
 type: `group_a, group_b, marker, language_a, language_b, count_a,
 words_a, per10k_a, count_b, words_b, per10k_b, rate_ratio,
 difference_per10k, difference_ci_low, difference_ci_high, permutation_p,
-permutation_p_holm, chunks_a, chunks_b, small`; `rate_ratio` is
-a / b, blank when b's rate is 0; `difference_ci_low` and
-`difference_ci_high` are the 95% interval of the difference per 10k;
+permutation_p_holm, chunks_a, chunks_b, small`;
+`rate_ratio` is a / b, blank when b's rate is 0; `difference_ci_low` and
+`difference_ci_high` are the 95% Welch interval of the difference per 10k;
 `permutation_p_holm` is the p Holm-adjusted over all the p values of the
 run, since with many marker types and pairs some p fall below 0.05 by
 chance (the smallest possible adjusted p is the number of p values /
@@ -665,7 +673,7 @@ the numbers are blank when either side
 is not counted, the rates, ratio, difference, interval and p are blank
 when either side has no words, the interval and p are blank when
 either side has fewer than 2 chunks, and the interval is blank when
-either side has fewer than 30), `results/marker_hits.csv` (one row per match: `group,
+either side does not vary from chunk to chunk), `results/marker_hits.csv` (one row per match: `group,
 corpus, item, marker, language, chunk, match, left_context,
 right_context`, with about 60 characters of context either side,
 whitespace collapsed; `item` is a collection item's `<group>/<file name
@@ -714,9 +722,8 @@ Caveats, stated plainly:
   summary), and a CI from few chunks is rough.
 - **The permutation p treats chunks as the unit** and is approximate
   when a group has few chunks or the marker comes in bursts, so read it
-  as a screen. The interval of the difference is rougher still: it is
-  blank when a group has fewer than 30 chunks, and only approximate
-  above that.
+  as a screen. The interval of the difference is rougher still, and
+  blank when a group has no matches.
 
 **Counting.** Configured terms, forms, lemmas and stopwords are matched
 case-insensitively and after Unicode NFC normalization, exactly as the
@@ -975,7 +982,9 @@ that half of the suite runs with nothing but `pytest` installed.
 
 Lessons from calibration runs on cases with known answers (genre dominates
 function-word profiles, low power on short passages, choosing the unit
-of analysis, reading the hits) are in [docs/methods.md](docs/methods.md).
+of analysis, reading the hits), with two notes of general practice
+(cross-lingual embeddings find parallels, not voice; check OCR against
+the page images), are in [docs/methods.md](docs/methods.md).
 
 ## Future work
 

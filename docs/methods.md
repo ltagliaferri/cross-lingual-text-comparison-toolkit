@@ -2,7 +2,8 @@
 
 These notes are lessons learned by running the toolkit's measures on cases
 where the answer was already known before trusting them on cases where it
-was not. Each lesson cost one or more failed runs. They concern how to design
+was not. Lessons 1 to 8 each cost one or more failed runs; lessons 9 and 10
+are general practice that those runs depend on. They concern how to design
 a study, not how to use any one command, and they apply to any corpus or
 language pair.
 
@@ -47,7 +48,10 @@ times over between a writer's narration and the same writer's reported
 speech. In the calibration above, hedges ran several times higher in
 narration than in speech (on small counts in speech). A marker separates two
 hands only if the difference has the same sign within each genre. Check this on the
-calibration case before reading a marker rate on the real one.
+calibration case before reading a marker rate on the real one. For the same
+reason, compare one speaker's reported speech with narration only alongside
+other speakers' reported speech as a control: without it, a difference may
+belong to speech in general rather than to that speaker.
 
 ## 4. Profile distances lack power on short passages
 
@@ -111,7 +115,7 @@ few that did survive were not the question asked. With very few chunks per
 group, a chunk-level permutation p has a floor (2 against 3 chunks allow only
 10 splits, so p cannot fall below about 0.1), so a null result can be
 guaranteed by design. The p is the screen; the interval of the difference is
-rough, or unavailable, when a group has few chunks. Read the hits.
+rough, and wide when a group has few chunks. Read the hits.
 `xlt-marker-rates` reports the difference interval and a Holm-adjusted p
 (`permutation_p_holm`) for each comparison in `marker_comparisons.csv`.
 
@@ -129,3 +133,27 @@ extends to wording measures: the baseline for added *markers* is a literal
 translation of the same source, not another text. For rewrites
 `xlt-departures` uses the unrelated null by default (`rewrite_floor`),
 because a literal control sits too close to its source to serve as a floor.
+
+The general move: when author, language and genre coincide (each author
+wrote in only one language, or only one genre), look for passages that hold
+one of them fixed. A translation with a known source holds the language and
+the writer fixed, so every departure from the source belongs to the
+translator.
+
+## 9. Cross-lingual embeddings find parallels, not voice
+
+Multilingual sentence encoders such as LaBSE are trained to give a sentence
+and its translation the same vector, so they tend to discard much of the
+habits of expression that authorship rests on. Across languages their
+similarities track topic and genre more than voice. Use them to find translations and parallel passages
+(`xlt-parallel-passages`, the alignment in `xlt-departures`), not to measure
+whose voice a passage is in.
+
+## 10. Check OCR against the page images before any analysis
+
+A critical edition's apparatus, running heads, facing-page margins and
+photographs taken at an angle all leak into raw OCR, and a two-column page
+can come out interleaved. Every one of these changes word counts and can
+create or hide markers. Correct the text against the page images before any
+run, and keep a note of what was corrected. A file someone has already
+"corrected" by hand can be worse than the raw output, so check it too.
