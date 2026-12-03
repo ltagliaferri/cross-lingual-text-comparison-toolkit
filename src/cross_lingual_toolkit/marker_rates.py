@@ -19,11 +19,11 @@ its runs of those letters between spaces have 4 letters or fewer (not
 counting combining marks such as Thai vowel and tone marks), or when it
 has at least 20 words and its mean word is longer than 15 characters.
 Each group's word stream is cut into chunks of chunk_words words, a final chunk under half that
-size merged into the one before; the chunks are what the bootstrap
-resamples and the permutation test relabels. The permutation statistic
+size merged into the one before; the chunks are what the bootstrap of
+a group's rate resamples and the permutation test relabels. The permutation statistic
 is the studentized rate difference (the difference over its standard
-error estimated from the chunks); the difference also gets a bootstrap
-interval, and the p values a Holm adjustment over the run.
+error estimated from the chunks); the difference also gets a Welch
+interval from the same standard error, and the p values a Holm adjustment over the run.
 
 Outputs (under output.root / --output-root):
   results/marker_rates.csv
@@ -41,6 +41,7 @@ from bisect import bisect_right
 
 import numpy as np
 from scipy.stats import chi2
+from scipy.stats import t as t_dist
 
 from .corpus import (WORD_MARKS, _check_list, _check_whole, _dict_entries, _round,
                      _write_csv, config_entries, ensure_output_dirs, load_source_corpus,
@@ -94,8 +95,7 @@ CAVEATS = [
     '  - Small counts are flagged as such, and a confidence interval from few chunks is rough.',
     '  - The permutation p treats chunks as the unit and is approximate when a group has few '
     'chunks or the marker comes in bursts: read it as a screen. The interval of the '
-    'difference is rougher still, and is left blank when a group has fewer than '
-    f'{FEW_CHUNKS} chunks.',
+    'difference (a Welch interval over the chunks) is rougher still.',
 ]
 
 
@@ -363,25 +363,27 @@ def permutation_p(counts_a, words_a, counts_b, words_b, permutations, seed):
     return (1 + hits) / (1 + permutations)
 
 
-def difference_ci(counts_a, words_a, counts_b, words_b, iterations, seed, level=0.95):
+def studentized_ci(counts_a, words_a, counts_b, words_b, level=0.95):
     """
-    Percentile interval of the difference of the rates per 10k (a - b)
-    over `iterations` resamplings, each group's chunks resampled
-    independently with replacement. None when either group has fewer than
-    2 chunks.
+    Welch interval of the difference of the rates per 10k (a - b):
+    r_a - r_b +/- t * sqrt(v_a + v_b), with the variances of
+    _rate_and_variance (the standard error of studentized_difference) and
+    t on Welch-Satterthwaite degrees of freedom, so it widens as the chunks
+    get fewer. None when either group has
+    fewer than 2 chunks or a variance of 0 (every chunk at its group's
+    rate, e.g. no matches): the interval would take that group's rate as
+    known exactly and come out far too narrow.
     """
     if len(counts_a) < 2 or len(counts_b) < 2:
         return None
-    ca, wa = np.asarray(counts_a, float), np.asarray(words_a, float)
-    cb, wb = np.asarray(counts_b, float), np.asarray(words_b, float)
-    rng = np.random.default_rng(seed)
-    diffs = np.empty(iterations)
-    for i in range(iterations):
-        xa = np.bincount(rng.integers(0, len(wa), len(wa)), minlength=len(wa))
-        xb = np.bincount(rng.integers(0, len(wb), len(wb)), minlength=len(wb))
-        diffs[i] = per10k(xa @ ca, xa @ wa) - per10k(xb @ cb, xb @ wb)
-    tail = (1 - level) / 2 * 100
-    return float(np.percentile(diffs, tail)), float(np.percentile(diffs, 100 - tail))
+    ra, va = _rate_and_variance(np.asarray(counts_a, float), np.asarray(words_a, float))
+    rb, vb = _rate_and_variance(np.asarray(counts_b, float), np.asarray(words_b, float))
+    if va <= 0 or vb <= 0:
+        return None
+    v = va + vb
+    df = v ** 2 / (va ** 2 / (len(counts_a) - 1) + vb ** 2 / (len(counts_b) - 1))
+    half = float(t_dist.ppf(1 - (1 - level) / 2, df)) * math.sqrt(v)
+    return (ra - rb - half) * 10000, (ra - rb + half) * 10000
 
 
 def holm(ps):
@@ -499,8 +501,12 @@ def analyze(config):
                          f'{FEW_CHUNKS}); with this few, the 95% interval covers the true '
                          'rate less often than 95% (roughly 75-85% for a bursty marker in '
                          '8-24 chunks)')
+        note = ''
         if (g['script_share'] >= UNSEGMENTED_SCRIPT_SHARE
                 and g['script_short'] < SHORT_RUN_SHARE):
+            # line breaks do not end a run, so one word per line looks like one long run
+            note = (' (such text with one word per line is correctly segmented and can '
+                    'trigger this warning by mistake)')
             why = (f'{g["script_share"]:.0%} of its letters are in a script written without '
                    f'spaces, and only {g["script_short"]:.0%} of their runs between spaces '
                    f'have {SHORT_RUN_CHARS} letters or fewer')
@@ -513,7 +519,7 @@ def analyze(config):
             warns.append(f'  WARNING: {group} looks unsegmented ({why}): words are separated by '
                          'spaces and punctuation, so its word count and rates are not '
                          'meaningful and phrases may not match; supply text with spaces '
-                         'between words')
+                         'between words' + note)
         table.append(f'{group} ({g["language"]}): {g["words"]:,} words in {g["chunks"]} '
                      f'chunk(s) of about {s["chunk_words"]} words')
         for m in markers:
@@ -546,10 +552,12 @@ def analyze(config):
             table.append(f'  {m}: {count} in {g["words"]:,} words, {_fmt(rate)} per 10k '
                          + ci_text + (' [small count]' if is_small else ''))
             if is_small:
-                small.append(f'  WARNING: {group}, {m}: only {count} match(es) (fewer than '
-                             f'{mcw}); the rate is an illustration, not a measurement')
+                small.append(f'  WARNING: {group}, {m}: '
+                             + (f'only {count} match(es)' if count else 'no matches')
+                             + f' (fewer than {mcw}); the rate is an illustration, not a '
+                             'measurement')
 
-    comp_rows, comp_lines, p_values, few_dci = [], [], [], False
+    comp_rows, comp_lines, p_values, blank_dci = [], [], [], False
     for a, b in s['comparisons']:
         ga, gb = groups[a], groups[b]
         comp_lines.append(f'{a} vs {b}:')
@@ -574,12 +582,8 @@ def analyze(config):
             args = (ga['chunk_counts'][m], ga['chunk_words'],
                     gb['chunk_counts'][m], gb['chunk_words'])
             p = permutation_p(*args, s['permutations'], _seed(s['seed'], 1, a, b, m))
-            # with few chunks a bootstrap interval of the difference is far too narrow
-            dci = None
-            if min(ga['chunks'], gb['chunks']) >= FEW_CHUNKS:
-                dci = difference_ci(*args, s['bootstrap'], _seed(s['seed'], 2, a, b, m))
-            elif min(ga['chunks'], gb['chunks']) >= 2:
-                few_dci = True
+            dci = studentized_ci(*args)
+            blank_dci = blank_dci or (dci is None and p is not None)
             comp_rows.append([a, b, m, ga['language'], gb['language'], ca, ga['words'],
                               _round(ra), cb, gb['words'], _round(rb), _round(ratio),
                               _round(ra - rb), _round(dci and dci[0]), _round(dci and dci[1]),
@@ -622,14 +626,17 @@ def analyze(config):
     lines += ['', 'Rates:'] + ['  ' + x for x in table]
     if comp_lines:
         lines += ['', 'Comparisons:',
-                  f'  {n_p} permutation p value(s) computed; with this many, some fall below '
-                  '0.05 by chance; permutation_p_holm in marker_comparisons.csv corrects for '
-                  'it.' + (f' No Holm-adjusted p can be below {min(1, n_p / (s["permutations"] + 1)):.4f} '
-                           f'({n_p} / ({s["permutations"]} + 1)).' if n_p else '')]
-        if few_dci:
-            lines.append(f'  The interval of the difference is blank where a group has fewer '
-                         f'than {FEW_CHUNKS} chunks: with so few, the bootstrap interval is far '
-                         'too narrow; read the permutation p as the screen.')
+                  (f'  {n_p} permutation p value(s) computed; with this many, some fall '
+                   'below 0.05 by chance; permutation_p_holm in marker_comparisons.csv '
+                   'corrects for it.'
+                   + (f' No Holm-adjusted p can be below '
+                      f'{min(1, n_p / (s["permutations"] + 1)):.4f} '
+                      f'({n_p} / ({s["permutations"]} + 1)).' if n_p else ''))
+                  if n_p else '  No permutation p value computed.']
+        if blank_dci:
+            lines.append('  The interval of the difference is blank where either side does '
+                         'not vary from chunk to chunk (for example, has no matches): it '
+                         "would take that side's rate as known exactly.")
         lines += ['  ' + x for x in comp_lines]
     lines += ['', f'Every match, with context, is in marker_hits.csv ({len(hit_rows)} rows).',
               ''] + CAVEATS

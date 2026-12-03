@@ -1,11 +1,13 @@
 """Tests for xlt-marker-rates and the shared marker matching (synthetic texts only)."""
 
 import csv
+import math
 import random
 import re
 
 import numpy as np
 import pytest
+from scipy.stats import t as scipy_t
 
 from cross_lingual_toolkit import corpus, departures, markers
 from cross_lingual_toolkit import marker_rates as mr
@@ -343,16 +345,6 @@ def test_a_group_of_one_chunk_gets_no_p_no_difference_ci_and_a_note(tmp_path):
     assert 'too few chunks for a permutation p' in summary
 
 
-def test_difference_ci_contains_the_observed_difference_and_is_reproducible():
-    a, wa = _random_chunks(0.01, 30, 500, 5)
-    b, wb = _random_chunks(0.02, 20, 500, 6)
-    ci = mr.difference_ci(a, wa, b, wb, 500, 3)
-    assert ci == mr.difference_ci(a, wa, b, wb, 500, 3)
-    diff = mr.per10k(a.sum(), wa.sum()) - mr.per10k(b.sum(), wb.sum())
-    assert ci[0] < diff < ci[1]
-    assert mr.difference_ci(a[:1], wa[:1], b, wb, 500, 3) is None
-
-
 def test_one_chunk_gives_a_blank_ci_and_a_warning(tmp_path):
     _write(tmp_path, 'narr', 'perhaps ' * 3 + 'word ' * 497)
     _write(tmp_path, 'speech', 'word ' * 20000)
@@ -513,6 +505,19 @@ def test_comparison_of_two_languages_gets_a_note_and_not_counted_sides_are_blank
     assert 'hedge: not counted in other' in summary
     hedge = next(r for r in _read(out / 'marker_comparisons.csv') if r['marker'] == 'hedge')
     assert all(hedge[k] == '' for k in mr.COMPARISONS_HEADER[5:17]) and hedge['small'] == ''
+    with open(out / 'marker_comparisons.csv', newline='', encoding='utf-8') as f:
+        assert {len(row) for row in csv.reader(f)} == {len(mr.COMPARISONS_HEADER)}
+
+
+def test_no_p_line_does_not_blame_the_chunks_when_no_marker_is_counted_on_both_sides(tmp_path):
+    _write(tmp_path, 'narr', 'perhaps word ' * 10)
+    _write(tmp_path, 'speech', 'word')
+    _write(tmp_path, 'other', 'zum word ' * 10)
+    out = _run(tmp_path, chunk_words=4, bootstrap=10, permutations=10,
+               markers={'hedge': {'en': ['perhaps']}}, comparisons=[['narr', 'other']])
+    summary = _summary(out)
+    assert 'No permutation p value computed.' in summary
+    assert 'too few chunks' not in summary
 
 
 @pytest.mark.parametrize('section, needle', [
@@ -619,22 +624,108 @@ def test_punctuated_text_without_spaces_is_flagged_by_script(tmp_path, text):
     assert 'narr looks unsegmented' not in summary   # English with a few CJK names
 
 
-def test_difference_interval_is_blank_with_few_chunks_and_filled_with_enough(tmp_path):
+def test_difference_interval_is_the_welch_interval_at_any_number_of_chunks(tmp_path):
     rng = random.Random(2)
     vocab = ['alpha', 'perhaps', 'beta', 'gamma', 'delta']
-    for n, filled in ((mr.FEW_CHUNKS - 1, False), (mr.FEW_CHUNKS, True)):
+    for n in (3, mr.FEW_CHUNKS + 10):
         _write(tmp_path, 'narr', ' '.join(rng.choice(vocab) for _ in range(10 * n)))
         _write(tmp_path, 'speech', ' '.join(rng.choice(vocab) for _ in range(400)))
         _write(tmp_path, 'other', 'zum')
-        out = _run(tmp_path, chunk_words=10, bootstrap=50, permutations=50,
-                   comparisons=[['narr', 'speech']])
+        config = _config(tmp_path, chunk_words=10, bootstrap=50, permutations=50,
+                         comparisons=[['narr', 'speech']])
+        mr.analyze(config)
+        out = tmp_path / 'out' / 'results'
         comp = next(r for r in _read(out / 'marker_comparisons.csv') if r['marker'] == 'hedge')
-        assert comp['chunks_a'] == str(n)
-        assert (comp['difference_ci_low'] != '') is filled
-        assert (comp['difference_ci_high'] != '') is filled
-        assert comp['permutation_p'] != ''
-        assert ('The interval of the difference is blank where a group has fewer than 30 '
-                'chunks' in _summary(out)) is not filled
+        assert comp['chunks_a'] == str(n) and comp['permutation_p'] != ''
+        chunks = []
+        for cid in ('narr', 'speech'):
+            words = (tmp_path / f'{cid}.txt').read_text(encoding='utf-8').split()
+            chunks += [np.array([words[i:i + 10].count('perhaps')
+                                 for i in range(0, len(words), 10)], float)]
+        lo, hi = mr.studentized_ci(chunks[0], np.full(len(chunks[0]), 10.),
+                                   chunks[1], np.full(len(chunks[1]), 10.))
+        assert float(comp['difference_ci_low']) == pytest.approx(lo, abs=0.01)
+        assert float(comp['difference_ci_high']) == pytest.approx(hi, abs=0.01)
+
+
+def test_studentized_ci_by_hand():
+    # a: rates 2/500, 4/500, 6/500; b: 1/500, 1/500, 4/500, 2/500
+    a, wa = np.array([2., 4., 6.]), np.full(3, 500.)
+    b, wb = np.array([1., 1., 4., 2.]), np.full(4, 500.)
+    ra, va = 12 / 1500, 3 / 2 * 8 / 1500 ** 2
+    rb, vb = 8 / 2000, 4 / 3 * 6 / 2000 ** 2
+    df = (va + vb) ** 2 / (va ** 2 / 2 + vb ** 2 / 3)
+    half = scipy_t.ppf(0.975, df) * math.sqrt(va + vb)
+    lo, hi = mr.studentized_ci(a, wa, b, wb)
+    assert lo == pytest.approx((ra - rb - half) * 1e4)
+    assert hi == pytest.approx((ra - rb + half) * 1e4)
+    # symmetric in the groups, and None with one chunk or when either group does not vary
+    lo2, hi2 = mr.studentized_ci(b, wb, a, wa)
+    assert (lo2, hi2) == pytest.approx((-hi, -lo))
+    assert mr.studentized_ci(np.zeros(3), wa, np.zeros(4), wb) is None
+    assert mr.studentized_ci(np.zeros(3), wa, b, wb) is None
+    assert mr.studentized_ci(a, wa, np.full(4, 2.), wb) is None
+    assert mr.studentized_ci(a[:1], wa[:1], b, wb) is None
+
+
+def test_studentized_ci_covers_for_a_small_bursty_group_against_a_large_even_one():
+    # same setting as the permutation-p level test: equal true rates, 80 even chunks
+    # against 8 bursty ones, then 8 bursty against 8 bursty; coverage about 89% and 97%
+    # in simulation (a percentile bootstrap: about 86% and 91%, and about 80% at 2 chunks each).
+    # The bands shut out a normal quantile, pooled degrees of freedom and an interval
+    # 15% too narrow or 30% too wide; a blank interval counts as a miss
+    rng = np.random.default_rng(12)
+    for n_a, runs, floor, ceiling in ((80, 2000, 0.875, 0.915), (8, 2000, 0.95, 0.985)):
+        covered = 0
+        for _ in range(runs):
+            a = rng.binomial(500, 2.0 / 500, n_a).astype(float) if n_a > 8 else \
+                rng.negative_binomial(1.0, 1.0 / 3.0, n_a).astype(float)
+            b = rng.negative_binomial(1.0, 1.0 / 3.0, 8).astype(float)
+            ci = mr.studentized_ci(a, np.full(n_a, 500.0), b, np.full(8, 500.0))
+            covered += ci is not None and ci[0] <= 0 <= ci[1]
+        assert floor < covered / runs < ceiling
+
+
+def test_zero_matches_get_a_plain_warning(tmp_path):
+    _write(tmp_path, 'narr', 'word ' * 600)
+    _write(tmp_path, 'speech', 'perhaps word ' * 300)
+    _write(tmp_path, 'other', 'zum')
+    summary = _summary(_run(tmp_path, bootstrap=10))
+    assert 'narr, hedge: no matches (fewer than' in summary
+    assert 'only 0 match' not in summary
+
+
+def test_difference_interval_is_blank_when_a_small_group_has_no_matches(tmp_path):
+    # 0 matches in 2 chunks say little about the rate, so no interval is given
+    rng = random.Random(3)
+    _write(tmp_path, 'narr', 'word ' * 1000)
+    _write(tmp_path, 'speech', ' '.join(rng.choice(['perhaps', 'word', 'beta', 'gamma'])
+                                        for _ in range(3000)))
+    _write(tmp_path, 'other', 'zum')
+    out = _run(tmp_path, bootstrap=10, permutations=10, comparisons=[['narr', 'speech']])
+    comp = next(r for r in _read(out / 'marker_comparisons.csv') if r['marker'] == 'hedge')
+    assert (comp['chunks_a'], comp['count_a']) == ('2', '0')
+    assert comp['difference_ci_low'] == comp['difference_ci_high'] == ''
+    assert comp['difference_per10k'] != '' and comp['permutation_p'] != ''
+    summary = _summary(out)
+    assert 'The interval of the difference is blank where either side does not vary' in summary
+    line = next(x for x in summary.splitlines() if x.startswith('    hedge:') and ' vs ' in x)
+    assert '95% CI' not in line and 'permutation p' in line
+
+
+def test_unsegmented_warning_mentions_one_word_per_line(tmp_path):
+    _write(tmp_path, 'narr', 'perhaps word ' * 300)
+    _write(tmp_path, 'speech', 'word ' * 300)
+    # segmented text in such a script, one word per line: flagged by mistake, and told so
+    _write(tmp_path, 'other', '\n'.join(['中文', '文本', '没有', '空格'] * 40))
+    summary = _summary(_run(tmp_path, bootstrap=10))
+    assert 'other looks unsegmented' in summary
+    assert 'one word per line is correctly segmented' in summary
+    # the long-word trigger has nothing to do with line breaks, so no such note
+    _write(tmp_path, 'other', 'abcdefghijklmnopqrstuvwxyz ' * 40)
+    summary = _summary(_run(tmp_path, bootstrap=10))
+    assert 'other looks unsegmented (mean word 26 characters)' in summary
+    assert 'one word per line' not in summary
 
 
 @pytest.mark.parametrize('count, lo, hi', [(1, 0.0127, 2.786), (0, 0.0, 1.844)])
