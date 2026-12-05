@@ -1,4 +1,7 @@
-# Cross-Lingual Text Comparison Toolkit
+# xlt: Cross-Lingual Text Comparison Toolkit
+
+Installed as the `xlt-toolkit` package; imported as `xlt`; every command is
+`xlt-*`.
 
 A pipeline for comparing texts across language boundaries, using
 multilingual sentence embeddings to bridge languages that break
@@ -32,7 +35,7 @@ cross-lingual-text-comparison-toolkit/
 ├── config/
 │   └── template_study.json         # copy this to start your own study
 ├── src/
-│   └── cross_lingual_toolkit/
+│   └── xlt/
 │       ├── *.py                    # the pipeline — see table below
 │       └── stopwords/*.txt         # example lists, installed with the package
 └── tests/
@@ -824,7 +827,7 @@ languages up by whatever code you chose — no code is hardcoded anywhere.
 
 **Stopword lists:** plain text, one token per line — blank lines and lines
 starting with `#` are ignored, so you can group/comment them (see
-`src/cross_lingual_toolkit/stopwords/` for two examples, which install
+`src/xlt/stopwords/` for two examples, which install
 with the package and can be referenced by filename from any config).
 `stopwords_file` is looked for in a `stopwords/` directory next to your
 config file, then under the working directory, then among the bundled
@@ -947,7 +950,7 @@ xlt-analysis-topics --config path/to/your_study.json --corpus-root /path/to/your
 ```
 
 Without installing, run any module directly instead:
-`python -m cross_lingual_toolkit.embed_corpus --config ... --corpus-root ...`
+`python -m xlt.embed_corpus --config ... --corpus-root ...`
 (from `src/`, or with `src/` on `PYTHONPATH`).
 
 Each script writes to `results/` (CSV/text) and `visualizations/` (PNG)
@@ -975,7 +978,7 @@ code driven by stub pipelines, and the CLI wrappers' error reporting and
 exit codes. No real corpus data and no downloaded spaCy/Stanza models are
 involved.
 
-`tests/test_metrics.py` imports only `cross_lingual_toolkit.metrics`, so
+`tests/test_metrics.py` imports only `xlt.metrics`, so
 that half of the suite runs with nothing but `pytest` installed.
 
 ## Methods notes

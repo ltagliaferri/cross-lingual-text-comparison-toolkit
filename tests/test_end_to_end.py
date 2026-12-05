@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from cross_lingual_toolkit import cross_corpus_frequency, lexical_richness, term_frequency
+from xlt import cross_corpus_frequency, lexical_richness, term_frequency
 
 
 PRIMARY = """
@@ -101,7 +101,7 @@ def study(tmp_path, monkeypatch):
     config_path.write_text(json.dumps(config), encoding="utf-8")
 
     monkeypatch.chdir(tmp_path)
-    from cross_lingual_toolkit.corpus import load_config, validate_config
+    from xlt.corpus import load_config, validate_config
     loaded = load_config(str(config_path))
     validate_config(loaded)
     return loaded
@@ -199,7 +199,7 @@ def test_analyses_write_under_an_explicit_output_root(study, tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_embed_corpus_defaults_to_labse(study, monkeypatch):
-    from cross_lingual_toolkit import embed_corpus
+    from xlt import embed_corpus
     import numpy as np
     study.pop("embedding_model", None)
     calls = []
@@ -211,7 +211,7 @@ def test_embed_corpus_defaults_to_labse(study, monkeypatch):
 
 
 def test_prepare_collection_skips_items_below_the_minimum_length(tmp_path, capsys):
-    from cross_lingual_toolkit import embed_corpus
+    from xlt import embed_corpus
     (tmp_path / "c").mkdir()
     (tmp_path / "c" / "1.txt").write_text("tiny", encoding="utf-8")
     (tmp_path / "c" / "2.txt").write_text("A real letter. " * 27, encoding="utf-8")

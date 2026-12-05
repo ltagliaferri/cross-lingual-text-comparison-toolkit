@@ -13,7 +13,7 @@ import random
 import numpy as np
 import pytest
 
-from cross_lingual_toolkit import corpus, stylometry as st
+from xlt import corpus, stylometry as st
 
 
 FUNCTION = ["the", "of", "and", "to", "in", "that", "it", "with", "as", "for"]
@@ -100,25 +100,25 @@ def test_stylo_core_imports_without_config_corpus_or_plotting(monkeypatch):
     import importlib
     import sys
 
-    import cross_lingual_toolkit as package
+    import xlt as package
     monkeypatch.setattr(package, "stylo_core", package.stylo_core)   # restored afterwards
     for name in list(sys.modules):
-        if name.startswith("cross_lingual_toolkit.stylo"):
+        if name.startswith("xlt.stylo"):
             monkeypatch.delitem(sys.modules, name)
-    for blocked in ("cross_lingual_toolkit.corpus", "cross_lingual_toolkit.metrics",
+    for blocked in ("xlt.corpus", "xlt.metrics",
                     "matplotlib", "matplotlib.pyplot"):
         monkeypatch.setitem(sys.modules, blocked, None)   # importing it raises ImportError
-    core = importlib.import_module("cross_lingual_toolkit.stylo_core")
+    core = importlib.import_module("xlt.stylo_core")
     samples, _ = core.make_samples(author_text("A", 400, 1).split(), 200)
     words, _ = core.select_features(samples, 10)
     z, _, _, _ = core.zscore(core.relative_frequencies(samples, words))
     assert z.shape[0] == 2
     with pytest.raises(ImportError):
-        importlib.import_module("cross_lingual_toolkit.stylometry")
+        importlib.import_module("xlt.stylometry")
 
 
 def test_stylometry_re_exports_the_core():
-    from cross_lingual_toolkit import stylo_core
+    from xlt import stylo_core
     for name in ("make_samples", "select_features", "relative_frequencies", "zscore",
                  "burrows_delta", "cosine_delta", "distance_function", "centroids",
                  "group_distances", "leave_one_out", "general_imposters",

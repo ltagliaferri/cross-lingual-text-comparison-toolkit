@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cross-lingual-toolkit"
+name = "xlt-toolkit"
 version = "0.1.0"
 description = "Config-driven pipeline for comparing texts across language boundaries via multilingual sentence embeddings"
 readme = "README.md"
@@ -38,27 +38,27 @@ topics = [
     "seaborn>=0.11",
 ]
 all = [
-    "cross-lingual-toolkit[embeddings,parsing,topics]",
+    "xlt-toolkit[embeddings,parsing,topics]",
 ]
 dev = [
-    "cross-lingual-toolkit[all]",
+    "xlt-toolkit[all]",
     "pytest>=7.0",
 ]
 
 [project.scripts]
-xlt-embed-corpus = "cross_lingual_toolkit.embed_corpus:main"
-xlt-term-frequency = "cross_lingual_toolkit.term_frequency:main"
-xlt-lexical-richness = "cross_lingual_toolkit.lexical_richness:main"
-xlt-adjective-window = "cross_lingual_toolkit.adjective_window:main"
-xlt-dependency-parsing = "cross_lingual_toolkit.dependency_parsing:main"
-xlt-cross-corpus-frequency = "cross_lingual_toolkit.cross_corpus_frequency:main"
-xlt-cross-corpus-dependency = "cross_lingual_toolkit.cross_corpus_dependency:main"
-xlt-analysis-umap = "cross_lingual_toolkit.analysis_a_umap:main"
-xlt-analysis-topics = "cross_lingual_toolkit.analysis_b_topics:main"
-xlt-stylometry = "cross_lingual_toolkit.stylometry:main"
-xlt-parallel-passages = "cross_lingual_toolkit.parallel_passages:main"
-xlt-departures = "cross_lingual_toolkit.departures:main"
-xlt-marker-rates = "cross_lingual_toolkit.marker_rates:main"
+xlt-embed-corpus = "xlt.embed_corpus:main"
+xlt-term-frequency = "xlt.term_frequency:main"
+xlt-lexical-richness = "xlt.lexical_richness:main"
+xlt-adjective-window = "xlt.adjective_window:main"
+xlt-dependency-parsing = "xlt.dependency_parsing:main"
+xlt-cross-corpus-frequency = "xlt.cross_corpus_frequency:main"
+xlt-cross-corpus-dependency = "xlt.cross_corpus_dependency:main"
+xlt-analysis-umap = "xlt.analysis_a_umap:main"
+xlt-analysis-topics = "xlt.analysis_b_topics:main"
+xlt-stylometry = "xlt.stylometry:main"
+xlt-parallel-passages = "xlt.parallel_passages:main"
+xlt-departures = "xlt.departures:main"
+xlt-marker-rates = "xlt.marker_rates:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -66,7 +66,7 @@ where = ["src"]
 # The example stopword lists ship with the package, so a non-editable
 # install can still resolve a configured stopwords_file.
 [tool.setuptools.package-data]
-cross_lingual_toolkit = ["stopwords/*.txt"]
+xlt = ["stopwords/*.txt"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

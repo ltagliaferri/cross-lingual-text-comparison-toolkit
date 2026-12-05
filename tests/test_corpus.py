@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-from cross_lingual_toolkit import corpus
+from xlt import corpus
 
 
 # ---------------------------------------------------------------------------
@@ -519,7 +519,7 @@ def test_empty_corpus_root_flag_is_an_error(tmp_path):
 
 
 def test_tokenize_removes_soft_hyphens():
-    from cross_lingual_toolkit.corpus import tokenize
+    from xlt.corpus import tokenize
     assert tokenize("co\u00adoperate now", remove_stopwords=False) == ["cooperate", "now"]
 
 

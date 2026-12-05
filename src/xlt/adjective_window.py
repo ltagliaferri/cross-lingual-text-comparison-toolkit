@@ -9,7 +9,7 @@ among those words. Window size comes from
 config['adjective_window']['window'] (default 10).
 
 Requires: spacy + a model for the primary language
-  pip install "cross-lingual-toolkit[parsing]"
+  pip install "xlt-toolkit[parsing]"
   python -m spacy download <model>   (see config['languages'])
 
 Outputs:
@@ -118,7 +118,7 @@ def analyze(config):
                   f'Run: python -m spacy download {primary}\n{fallback_note}')
     else:
         print('WARNING: spaCy not installed. Run: '
-              f'pip install "cross-lingual-toolkit[parsing]"\n{fallback_note}')
+              f'pip install "xlt-toolkit[parsing]"\n{fallback_note}')
 
     print('Loading corpus…')
     tokens = load_full_corpus(config, short_tokens)
