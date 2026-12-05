@@ -14,7 +14,7 @@ that says "nsubj"/"obj" works with both spaCy's English models
 metrics.dep_variants().
 
 Requires: spacy + a model for the primary language
-  pip install "cross-lingual-toolkit[parsing]"
+  pip install "xlt-toolkit[parsing]"
   python -m spacy download <model>   (see config['languages'])
 
 Outputs:
@@ -135,7 +135,7 @@ def analyze(config):
 
     if not _SPACY_AVAILABLE:
         print('ERROR: spaCy is required for dependency parsing.\n'
-              'Install with: pip install "cross-lingual-toolkit[parsing]"')
+              'Install with: pip install "xlt-toolkit[parsing]"')
         return 1
 
     try:

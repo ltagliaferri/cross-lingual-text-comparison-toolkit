@@ -30,7 +30,7 @@ from collections import Counter
 
 from .metrics import normalize_term   # re-exported, and used by tokenize()
 
-_HERE = os.path.dirname(os.path.abspath(__file__))            # .../cross_lingual_toolkit
+_HERE = os.path.dirname(os.path.abspath(__file__))            # .../xlt
 _BUNDLED_STOPWORDS_DIR = os.path.join(_HERE, 'stopwords')     # ships with the package
 
 # Only meaningful when running from a source clone; used as a last-resort
@@ -666,7 +666,7 @@ def _spacy_stop_words(code):
     except ImportError:
         raise ImportError(
             'the "spacy" and "spacy:<lang>" stopword lists need spaCy, from the '
-            'parsing extra: pip install "cross-lingual-toolkit[parsing]"'
+            'parsing extra: pip install "xlt-toolkit[parsing]"'
         ) from None
     try:
         lang_class = spacy.util.get_lang_class(code)
@@ -735,7 +735,7 @@ def load_spacy(config, language):
     except ImportError:
         raise ImportError(
             'spaCy is required for this analysis. Install it with: '
-            'pip install "cross-lingual-toolkit[parsing]"'
+            'pip install "xlt-toolkit[parsing]"'
         )
     primary, fallback = spacy_model_names(config, language)
     if not primary and not fallback:

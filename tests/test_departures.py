@@ -14,7 +14,7 @@ import time
 import numpy as np
 import pytest
 
-from cross_lingual_toolkit import corpus, departures as dep
+from xlt import corpus, departures as dep
 
 
 S_DEFAULTS = dict(dep.DEFAULTS, order_permutations=200, seed=0)
@@ -402,7 +402,7 @@ def test_unknown_keys_and_marker_languages_are_warned():
 
 
 def test_settings_fill_defaults_and_share_parallel_passages_sentence_defaults():
-    from cross_lingual_toolkit import parallel_passages as pp
+    from xlt import parallel_passages as pp
     s = dep.settings({'departures': {'pairs': [], 'seed': 3.0}})
     assert s['seed'] == 3 and isinstance(s['seed'], int)
     assert s['null_quantile'] == 0.95 and s['order_permutations'] == 200
@@ -633,7 +633,7 @@ class SumStub:
 
 
 def _aligned(source, translation, floor=0.3):
-    from cross_lingual_toolkit import parallel_passages as pp
+    from xlt import parallel_passages as pp
     sim = pp.group_similarity(SumStub(), source, translation)
     units = pp.align(len(source), len(translation), sim, 0.35)
     return units, dep.split_units(units, sim, floor)
@@ -705,7 +705,7 @@ def test_a_null_shorter_than_the_source_is_not_length_matched():
 
 
 def test_the_null_rewrite_floor_does_not_drift_with_null_length():
-    from cross_lingual_toolkit import parallel_passages as pp
+    from xlt import parallel_passages as pp
     s, model, n = dict(S_DEFAULTS), SumStub(), 40
     source = [f'[s{i}]' for i in range(n)]
     # every other sentence rewritten, to graded degrees, so the count reacts to the floor
@@ -964,7 +964,7 @@ def test_each_side_s_sentence_groups_are_encoded_once_per_pair(study, tmp_path, 
 
 
 def test_shared_group_embeddings_give_the_same_units_and_floor():
-    from cross_lingual_toolkit import parallel_passages as pp
+    from xlt import parallel_passages as pp
     s, model, n = dict(S_DEFAULTS), SumStub(), 30
     source = [f'[s{i}]' for i in range(n)]
     translation = [f'[s{i}] [r{i}]' if i % 3 else f'[q{i}]' for i in range(n)]

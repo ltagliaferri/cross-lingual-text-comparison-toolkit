@@ -126,7 +126,7 @@ def run(config):
     except ImportError:
         raise ImportError(
             'umap-learn is required for this analysis. Install it with: '
-            'pip install "cross-lingual-toolkit[embeddings]"'
+            'pip install "xlt-toolkit[embeddings]"'
         )
     reducer = umap.UMAP(n_neighbors=15, min_dist=0.1,
                         metric='cosine', random_state=42)

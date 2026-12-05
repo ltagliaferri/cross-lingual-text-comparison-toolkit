@@ -89,7 +89,7 @@ def run(config):
     except ImportError:
         raise ImportError(
             'BERTopic is required for this analysis. Install it with: '
-            'pip install "cross-lingual-toolkit[topics]"'
+            'pip install "xlt-toolkit[topics]"'
         )
     from sklearn.feature_extraction.text import CountVectorizer
 

@@ -1,12 +1,12 @@
 """
 Tests for the corpus-independent measures. These import only
-cross_lingual_toolkit.metrics, so they run without matplotlib, spaCy or
+xlt.metrics, so they run without matplotlib, spaCy or
 any downloaded model.
 """
 
 from pytest import approx
 
-from cross_lingual_toolkit.metrics import (
+from xlt.metrics import (
     adjectives_from_window_heuristic, collect_windows, count_cluster_forms,
     count_cluster_terms, dep_variants, dunning_g2, mattr, normalize, ttr,
 )
@@ -204,7 +204,7 @@ def test_heuristic_skips_stopwords_and_short_tokens():
 # Reference values and regressions from the 0.1.0 review
 # ---------------------------------------------------------------------------
 
-from cross_lingual_toolkit.metrics import mattr_score, normalize_term  # noqa: E402
+from xlt.metrics import mattr_score, normalize_term  # noqa: E402
 
 
 def test_mattr_hand_worked_values():

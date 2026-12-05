@@ -4,7 +4,7 @@ imports so they can be tested (and reused) without matplotlib, spaCy or a
 downloaded model.
 
 The analysis scripts re-export what they use from here, so existing
-imports like `from cross_lingual_toolkit.lexical_richness import ttr`
+imports like `from xlt.lexical_richness import ttr`
 keep working.
 """
 

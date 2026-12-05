@@ -6,8 +6,8 @@ grid is unwrapped.
 
 from collections import Counter
 
-from cross_lingual_toolkit.dependency_parsing import agent_grid
-from cross_lingual_toolkit.metrics import top_shared_terms
+from xlt.dependency_parsing import agent_grid
+from xlt.metrics import top_shared_terms
 
 
 # ---------------------------------------------------------------------------

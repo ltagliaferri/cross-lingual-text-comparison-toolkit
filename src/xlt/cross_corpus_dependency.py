@@ -20,7 +20,7 @@ relevant anchor terms (not the full text) to keep processing time
 reasonable.
 
 Requires:
-  pip install "cross-lingual-toolkit[parsing]"
+  pip install "xlt-toolkit[parsing]"
   + the Stanza model for the comparison language and the spaCy model for
     the primary language (see config['languages'])
 
@@ -262,7 +262,7 @@ def analyze(config):
 
     if not _STANZA_AVAILABLE:
         print('ERROR: stanza is required. Install with: '
-              'pip install "cross-lingual-toolkit[parsing]"')
+              'pip install "xlt-toolkit[parsing]"')
         return 1
 
     print('Loading Stanza pipeline…')
