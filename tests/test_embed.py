@@ -1,7 +1,7 @@
 import numpy as np
 from pytest import approx
 
-from cross_lingual_toolkit import embed
+from xlt import embed
 
 
 # ---------------------------------------------------------------------------
@@ -339,7 +339,7 @@ def test_permutation_test_rejects_non_positive_n_perm(n_perm):
 
 
 def test_permutation_report_shows_the_actual_error():
-    from cross_lingual_toolkit.analysis_a_umap import permutation_report
+    from xlt.analysis_a_umap import permutation_report
     a, _ = _clusters(dim=16)
     _, b = _clusters(dim=8)
     report = permutation_report(a, b, "A", "B", 10)
@@ -348,7 +348,7 @@ def test_permutation_report_shows_the_actual_error():
 
 
 def test_permutation_report_keeps_the_chunking_hint_for_too_few_chunks():
-    from cross_lingual_toolkit.analysis_a_umap import permutation_report
+    from xlt.analysis_a_umap import permutation_report
     a, b = _clusters()
     report = permutation_report(a[:1], b, "A", "B", 10)
     assert "at least 2 chunks" in report and "min_chars" in report

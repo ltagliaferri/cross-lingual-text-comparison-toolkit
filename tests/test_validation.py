@@ -10,7 +10,7 @@ import unicodedata
 
 import pytest
 
-from cross_lingual_toolkit import corpus
+from xlt import corpus
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +53,7 @@ def _full_config():
 
 
 def _all_requires():
-    from cross_lingual_toolkit import (
+    from xlt import (
         adjective_window, analysis_a_umap, analysis_b_topics, cross_corpus_dependency,
         cross_corpus_frequency, departures, dependency_parsing, embed_corpus,
         lexical_richness, marker_rates, parallel_passages, stylometry, term_frequency,
@@ -193,7 +193,7 @@ def test_whole_float_window_validates_and_runs_in_cross_corpus_dependency():
     # regression: window=10.0 passed validation, then crashed when used as
     # a slice index in cross_corpus_dependency
     from types import SimpleNamespace
-    from cross_lingual_toolkit import cross_corpus_dependency as ccd
+    from xlt import cross_corpus_dependency as ccd
 
     cfg = _full_config()
     cfg["lexical_richness"] = {}
@@ -411,7 +411,7 @@ def test_split_for_parser_short_text_is_one_piece():
 
 def test_main_with_an_invalid_config_exits_non_zero_without_a_traceback(
         tmp_path, monkeypatch, capsys):
-    from cross_lingual_toolkit import term_frequency
+    from xlt import term_frequency
     path = tmp_path / "bad.json"
     path.write_text(json.dumps({"corpora": {}}), encoding="utf-8")
     monkeypatch.setattr("sys.argv", ["xlt-term-frequency", "--config", str(path)])
@@ -424,7 +424,7 @@ def test_main_with_an_invalid_config_exits_non_zero_without_a_traceback(
 
 
 def test_main_with_a_missing_config_exits_non_zero(tmp_path, monkeypatch, capsys):
-    from cross_lingual_toolkit import lexical_richness
+    from xlt import lexical_richness
     monkeypatch.setattr("sys.argv", ["x", "--config", str(tmp_path / "missing.json")])
     with pytest.raises(SystemExit) as exc:
         lexical_richness.main()

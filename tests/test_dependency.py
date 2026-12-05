@@ -5,8 +5,8 @@ small stub pipelines so no model (or spaCy/Stanza install) is needed.
 
 from types import SimpleNamespace
 
-from cross_lingual_toolkit import cross_corpus_dependency as ccd
-from cross_lingual_toolkit import dependency_parsing
+from xlt import cross_corpus_dependency as ccd
+from xlt import dependency_parsing
 
 
 # ---------------------------------------------------------------------------

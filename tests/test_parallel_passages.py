@@ -13,7 +13,7 @@ import re
 import numpy as np
 import pytest
 
-from cross_lingual_toolkit import corpus, parallel_passages as pp
+from xlt import corpus, parallel_passages as pp
 
 
 SPLIT = re.compile(pp.DEFAULT_SENTENCE_SPLIT)

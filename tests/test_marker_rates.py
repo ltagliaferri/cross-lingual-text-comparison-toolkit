@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 from scipy.stats import t as scipy_t
 
-from cross_lingual_toolkit import corpus, departures, markers
-from cross_lingual_toolkit import marker_rates as mr
+from xlt import corpus, departures, markers
+from xlt import marker_rates as mr
 
 
 MARKERS = {'hedge': {'en': ['perhaps', 'it seems', r're:\bsort\s+of\b']},
@@ -254,7 +254,7 @@ def test_run_is_reproducible_for_a_fixed_seed(tmp_path):
 def test_cli_entry_point_is_declared():
     import pathlib
     text = (pathlib.Path(__file__).parents[1] / 'pyproject.toml').read_text()
-    assert 'xlt-marker-rates = "cross_lingual_toolkit.marker_rates:main"' in text
+    assert 'xlt-marker-rates = "xlt.marker_rates:main"' in text
 
 
 def test_a_group_with_no_words_gets_blank_rates_and_comparisons(tmp_path):
@@ -592,7 +592,7 @@ def test_round_blanks_nan_of_any_float_type():
     # _round moved to corpus.py; a numpy float32 NaN (embedding similarities
     # are float32) must still give an empty cell, as np.isnan did before
     import numpy as np
-    from cross_lingual_toolkit.corpus import _round
+    from xlt.corpus import _round
     for nan in (float('nan'), np.float32('nan'), np.float64('nan')):
         assert _round(nan) == ''
     assert _round(None) == ''
