@@ -109,12 +109,13 @@ priority order:
    instruction prefix on each text; BGE-M3 has an 8,192-token window and
    allows far longer chunks. The truncation check already adapts to whichever
    model is loaded.
-5. **A translation-pair validation command.** The README tells every user to
-   validate the embedding model on known translation pairs from their own
-   corpus before trusting distances, and offers no tool for it. An
-   `xlt-validate-pairs` command taking aligned passages and reporting how
-   often each passage's nearest neighbour is its translation is the one
-   step that is identical for every language pair.
+5. **A translation-pair validation command.** Done: `xlt-validate-pairs`
+   matches each translated text to its original among a collection of
+   candidates and, given a file of known pairs, reports top-1 accuracy with
+   a Wilson interval, the rank of the right original when it is missed, and
+   the margins. It works on whole texts (one file each), not on aligned
+   passages; validating on aligned passages inside one long text is still
+   open.
 6. **A first example study, in a distant language family.** The repository
    ships no corpus at all. A small
    public-domain example (English and Chinese, say) with a checked-in config
@@ -132,21 +133,16 @@ stays the place for the validation use. The parallel-passage search proposed
 alongside it is done (`xlt-parallel-passages`, PR #10).
 
 1. **Translation alignment and matching (`xlt-validate-pairs` /
-   `xlt-align`).** It was prototyped outside the toolkit on 2026-11-18. It
-   matched a published English translation of several dozen texts to their
-   originals among a few hundred files: every text mapped to a distinct
-   file, with a clear margin over the runner-up, and every checked match was
-   correct. Method: chunk both sides at the configured
-   size. Score a pair (translated text, original) as the mean, over the
+   `xlt-align`).** Matching done: `xlt-validate-pairs`, with the method of
+   the 2026-11-18 prototype (the score of a pair is the mean, over the
    translated text's chunks, of each chunk's best cosine similarity to any
-   chunk of the original. This is robust to an abridged translation.
-   Report the best and runner-up candidates with the margin. Two uses: (a)
-   item 5's validation that the model finds translations in the user's own
-   corpus, by reporting top-1 accuracy on known pairs; (b) recovering
-   metadata (numbering, recipient, date) from a translated edition for
-   untitled source files. Once a pair is matched, the sentence-by-sentence
-   alignment in `parallel_passages.align` (monotonic, groups of one to
-   three sentences per side) can be reused to align it.
+   chunk of the original, which is robust to an abridged translation). On
+   the prototype's own case, several dozen translated texts among a few
+   hundred candidate files, it gives the same matches and margins, every
+   known pair right. Still open: aligning a matched pair sentence by
+   sentence, reusing `parallel_passages.align` (monotonic, groups of one to
+   three sentences per side), as `xlt-align` or an option of
+   `xlt-validate-pairs`.
 2. **Marker rates (short words and phrases).** Done: `xlt-marker-rates`
    (PR #13) counts configured words and phrases per 10k words by group,
    over all tokens, with intervals, permutation tests and every hit written

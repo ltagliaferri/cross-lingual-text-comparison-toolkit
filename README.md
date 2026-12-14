@@ -64,6 +64,7 @@ over `output.root`.
 | `parallel_passages.py` | `xlt-parallel-passages` | Cross-lingual parallel-passage search: best match for every source sentence in the target corpora, merged into passages and aligned sentence by sentence |
 | `departures.py` | `xlt-departures` | Translator departures behind a closeness gate: is a translation close enough to its source (against an unrelated null) to compare sentence by sentence or episode by episode, and what it adds, drops or rewrites beyond a literal control |
 | `marker_rates.py` | `xlt-marker-rates` | Rates per 10,000 words of short marker words and phrases (hedges, glosses, interjections, ...) in groups of corpora, with bootstrap CIs, permutation tests between groups and every hit in context |
+| `validate_pairs.py` | `xlt-validate-pairs` | Translation-pair matching: finds each translated text's original among a collection of candidates, with the margin over the runner-up; with a file of known pairs, reports top-1 accuracy, so you can check the model finds translations in your corpus before trusting it |
 | `markers.py` | *(library, no CLI)* | Marker phrase/regex matching shared by `xlt-departures` and `xlt-marker-rates` |
 
 ## Method
@@ -728,6 +729,62 @@ Caveats, stated plainly:
   as a screen. The interval of the difference is rougher still, and
   blank when a group has no matches.
 
+**Translation-pair matching** (`validate_pairs.py`). Finds, for every
+text of a `translations` collection, its original among the texts of an
+`originals` collection, in the same or another language: a translated
+edition matched to the untitled files of the original, say. Both
+corpora must be collections (one file per text); a text's id is its
+`group/item_num`, as elsewhere. Each text is cut into chunks of
+`min_chars`–`max_chars` characters (paragraphs merged, as in `chunking`;
+a text shorter than `min_chars` is kept as one chunk, an empty one is
+skipped), and every chunk is embedded with `embedding_model`, cached as
+`embeddings/validate_pairs_<corpus_id>_chunks.npy`. The score of a pair
+(translation T, original O) is the mean, over T's chunks, of each chunk's
+best cosine similarity to any chunk of O. Every passage of T only has to
+find its counterpart somewhere in O, so an abridged or reordered
+translation still scores high against its original, while an unrelated
+original does not.
+
+With a `pairs` file of known answers it reports how often the right
+original comes first. This is the check to run before trusting any
+cross-lingual measure on a corpus (see [methods notes](docs/methods.md),
+lesson 1): if the model cannot find known translations among your texts,
+nothing built on its similarities should be trusted there. Without a
+`pairs` file it only reports the best matches, for instance to carry
+numbering, recipients or dates over from a translated edition.
+
+Config keys (all optional except `translations` and `originals`):
+
+| Key | Meaning | Default |
+|---|---|---|
+| `translations` | collection corpus id of the texts to place | required |
+| `originals` | collection corpus id of the candidate originals (at least 2 texts); must differ from `translations` | required |
+| `pairs` | CSV with columns `translation` and `original` (text ids, `group/item_num`), the known answers; a relative path is read from the config file's folder. Translations it leaves out are matched but not scored; an id that is not a loaded text is an error | none |
+| `min_chars`, `max_chars` | chunk size in characters | 300, 800 |
+
+Outputs: `results/validate_pairs.csv` (one row per translation:
+`translation, n_chunks, best, score, runner_up, runner_up_score, margin`,
+and with `pairs` also `expected, expected_score, expected_rank,
+correct`), `results/validate_pairs_scores.csv` (the whole translation ×
+original score matrix), `results/validate_pairs_summary.txt` (counts, the
+median and minimum margin, how many distinct originals were chosen, with
+`pairs` the top-1 accuracy with a 95% Wilson interval and every wrong
+match with the rank of the right one, any original chosen by more than one
+translation, and the five lowest margins) and
+`visualizations/validate_pairs_margins.png` (the margins sorted, coloured
+by right, wrong or no known pair). It needs the `embeddings` extra.
+
+Reading the results: the margin is the main signal. A wrong match usually
+has a small one, but so does a right match whose original has a
+near-duplicate among the candidates (two versions of one text, or one text
+quoted in another), so read the low-margin rows rather than set a cut-off.
+A translation whose original is not among the candidates still gets a
+best match; a low score with a small margin is the sign. Two translations
+choosing the same original is either a translation in two parts or an
+error. The score measures shared meaning, not wording. Every translation
+chunk is compared with every original chunk (in blocks, so memory stays
+bounded), so time grows with the product of the two chunk counts.
+
 **Counting.** Configured terms, forms, lemmas and stopwords are matched
 case-insensitively and after Unicode NFC normalization, exactly as the
 text is tokenized (lowercase, NFC, split on anything that is not a
@@ -783,7 +840,7 @@ Top-level keys:
 - `term_frequency_clusters`, `adjective_anchor_terms`, `dependency_agents`,
   `cross_corpus_concept_clusters`, `cross_corpus_dependency`,
   `topic_modeling`, `stylometry`, `parallel_passages`, `departures`,
-  `marker_rates` — the domain-specific term lists and settings each script needs. All
+  `marker_rates`, `validate_pairs` — the domain-specific term lists and settings each script needs. All
   keys inside these are your own vocabulary, not fixed categories.
 - `colors`, `chunking`, `embedding_model`, `output` — cosmetic/pipeline
   defaults, all optional (`embedding_model` defaults to

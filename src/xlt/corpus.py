@@ -164,7 +164,7 @@ _MINIMUM_INT_SETTINGS = (
 _SETTINGS_SECTIONS = ('output', 'chunking', 'lexical_richness', 'analysis',
                       'adjective_window', 'dependency_parsing', 'topic_modeling',
                       'stylometry', 'parallel_passages', 'departures',
-                      'marker_rates')
+                      'marker_rates', 'validate_pairs')
 
 
 def _check_list(value, where, problems):
@@ -395,6 +395,9 @@ def _check_requirements(config, require, check_paths, problems, warnings):
         elif name == 'marker_rates':
             from .marker_rates import check_config as check_marker_rates
             used_corpora.extend(check_marker_rates(config, check_paths, problems, warnings))
+        elif name == 'validate_pairs':
+            from .validate_pairs import check_config as check_validate_pairs
+            used_corpora.extend(check_validate_pairs(config, check_paths, problems, warnings))
         else:
             _check_section(config, name, cross_langs, problems)
 
