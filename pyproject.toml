@@ -21,7 +21,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# xlt-embed-corpus, xlt-analysis-umap, xlt-parallel-passages, xlt-departures
+# xlt-embed-corpus, xlt-analysis-umap, xlt-parallel-passages, xlt-departures,
+# xlt-validate-pairs
 embeddings = [
     "sentence-transformers>=2.2",
     "umap-learn>=0.5",
@@ -59,6 +60,7 @@ xlt-stylometry = "xlt.stylometry:main"
 xlt-parallel-passages = "xlt.parallel_passages:main"
 xlt-departures = "xlt.departures:main"
 xlt-marker-rates = "xlt.marker_rates:main"
+xlt-validate-pairs = "xlt.validate_pairs:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
