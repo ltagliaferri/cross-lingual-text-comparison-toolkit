@@ -2,8 +2,8 @@
 
 These notes are lessons learned by running the toolkit's measures on cases
 where the answer was already known before trusting them on cases where it
-was not. Lessons 1 to 8 each cost one or more failed runs; lessons 9 and 10
-are general practice that those runs depend on. They concern how to design
+was not. Lessons 1 to 8 and 11 each cost one or more failed runs; lessons 9
+and 10 are general practice that those runs depend on. They concern how to design
 a study, not how to use any one command, and they apply to any corpus or
 language pair.
 
@@ -157,3 +157,25 @@ can come out interleaved. Every one of these changes word counts and can
 create or hide markers. Correct the text against the page images before any
 run, and keep a note of what was corrected. A file someone has already
 "corrected" by hand can be worse than the raw output, so check it too.
+
+## 11. Two independent witnesses are not a translation pair
+
+When two writers each report the same events or sayings independently, with
+neither copying the other, a passage search between them finds little.
+`xlt-parallel-passages` looks for runs of close matches, which is what
+translation produces; independent reports paraphrase, reorder and select, so
+they rarely give runs. In one same-language run between two such witnesses
+(about 900 source sentences), no passage formed at the default threshold,
+and the highest single matches were mostly scripture that both writers
+quote, not anything either reported. Of the sayings known to occur in both,
+only one ranked in the top 5% of matches; the others ranked among unrelated
+pairs. Shared quotation outranks shared reporting because a quotation keeps
+its wording and a report does not.
+
+So a null passage result between independent witnesses does not mean they
+share nothing. To find the same saying in two witnesses, start from a list
+of candidate sayings or episodes (from the scholarship, or from reading one
+witness) and search the other for each, by keyword or by embedding one
+sentence at a time, then read the pairs side by side. Remove or flag shared
+quotations (scripture, liturgy, proverbs) before ranking matches, or they
+fill the top of the list.
