@@ -318,67 +318,98 @@ def _plot(margins, correct, path):
 # The script
 # ---------------------------------------------------------------------------
 
-def analyze(config):
-    results_dir, viz_dir, embed_dir = ensure_output_dirs(config)
-    s = settings(config)
-    t_id, o_id = config['validate_pairs']['translations'], config['validate_pairs']['originals']
-
+def match(t_items, o_items, *, min_chars, max_chars, model_name, embed_dir,
+          t_label='translations', o_label='originals', pairs=None):
+    """
+    The matching core, writing no results: chunk and embed both sides,
+    score every (translation, original) pair and rank them. Items are dicts
+    with 'group', 'item_num' and 'text' (as the corpus loaders give them);
+    text ids are "group/item_num". `pairs` is {translation: original} or
+    None. Embeddings are cached in `embed_dir`, keyed by the model and every
+    chunk text. Returns a dict: ids, chunk counts, the score matrix, the
+    ranking, margins, and with `pairs` the top-1 flag and the rank of the
+    right original for each translation (None where no pair is known).
+    """
     print('=== Chunking ===')
     sides = {}
-    for role, cid in (('translations', t_id), ('originals', o_id)):
-        ids, chunks, counts, skipped = texts_and_chunks(
-            cid, load_source_corpus(config, cid), s['min_chars'], s['max_chars'])
-        print(f'  {cid}: {len(ids)} texts, {len(chunks)} chunks'
+    for role, label, items in (('translations', t_label, t_items),
+                               ('originals', o_label, o_items)):
+        ids, chunks, counts, skipped = texts_and_chunks(label, items, min_chars, max_chars)
+        print(f'  {label}: {len(ids)} texts, {len(chunks)} chunks'
               + (f'; {len(skipped)} empty texts skipped' if skipped else ''))
         if not ids:
-            raise ValueError(f'corpus "{cid}" ({role}) has no texts with any content')
+            raise ValueError(f'corpus "{label}" ({role}) has no texts with any content')
         sides[role] = (ids, chunks, counts, skipped)
     t_ids, t_chunks, t_counts, t_skipped = sides['translations']
     o_ids, o_chunks, o_counts, o_skipped = sides['originals']
     if len(o_ids) < 2:
-        raise ValueError(f'corpus "{o_id}" has {len(o_ids)} original; at least 2 are needed '
-                         'for a runner-up and a margin')
-
-    pairs = None
-    if s['pairs']:
-        pairs = read_pairs(pairs_path(config, s['pairs']))
+        raise ValueError(f'corpus "{o_label}" has {len(o_ids)} original; at least 2 are '
+                         'needed for a runner-up and a margin')
+    if pairs is not None:
         check_pairs(pairs, t_ids, o_ids, t_skipped + o_skipped)
 
-    model_name = config.get('embedding_model') or DEFAULT_EMBEDDING_MODEL
     print(f'\n=== Embedding chunks ({model_name}) ===')
     model = get_model(model_name)
     hint = ('Lower validate_pairs.max_chars (about {chars} characters fits this corpus) '
             'and rerun xlt-validate-pairs.')
-    t_emb = normalize_rows(embed_chunks(
-        t_chunks, model, cache_path=os.path.join(embed_dir, f'validate_pairs_{t_id}_chunks.npy'),
-        model_name=model_name, too_long_hint=hint))
-    o_emb = normalize_rows(embed_chunks(
-        o_chunks, model, cache_path=os.path.join(embed_dir, f'validate_pairs_{o_id}_chunks.npy'),
-        model_name=model_name, too_long_hint=hint))
+    embedded = []
+    for label, chunks in ((t_label, t_chunks), (o_label, o_chunks)):
+        cache = os.path.join(embed_dir, f'validate_pairs_{_file_safe(label)}_chunks.npy')
+        embedded.append(normalize_rows(embed_chunks(
+            chunks, model, cache_path=cache, model_name=model_name, too_long_hint=hint)))
+    t_emb, o_emb = embedded
 
     print('\n=== Scoring ===')
     scores = pair_scores(t_emb, t_counts, o_emb, o_counts)
     ranked = rank_rows(scores)
     o_index = {o: j for j, o in enumerate(o_ids)}
+    correct = expected_rank = None
+    if pairs is not None:
+        correct, expected_rank = [], []
+        for i, t in enumerate(t_ids):
+            j = o_index.get(pairs.get(t))
+            correct.append(None if j is None else ranked[i][0] == j)
+            expected_rank.append(None if j is None else rank_of(scores[i], j))
+    return {
+        't_ids': t_ids, 'o_ids': o_ids, 't_counts': t_counts, 'o_counts': o_counts,
+        'n_t_chunks': len(t_chunks), 'n_o_chunks': len(o_chunks),
+        'skipped': t_skipped + o_skipped, 'scores': scores, 'ranked': ranked,
+        'margins': [bs - rs for (_, bs, _, rs) in ranked], 'o_index': o_index,
+        'pairs': pairs, 'correct': correct, 'expected_rank': expected_rank,
+    }
+
+
+def _file_safe(label):
+    """A corpus label usable in a file name (ids like "a/b" lose the slash)."""
+    return ''.join(c if c.isalnum() or c in '-_.' else '_' for c in label)
+
+
+def analyze(config):
+    results_dir, viz_dir, embed_dir = ensure_output_dirs(config)
+    s = settings(config)
+    t_id, o_id = config['validate_pairs']['translations'], config['validate_pairs']['originals']
+    pairs = read_pairs(pairs_path(config, s['pairs'])) if s['pairs'] else None
+    model_name = config.get('embedding_model') or DEFAULT_EMBEDDING_MODEL
+    r = match(load_source_corpus(config, t_id), load_source_corpus(config, o_id),
+              min_chars=s['min_chars'], max_chars=s['max_chars'], model_name=model_name,
+              embed_dir=embed_dir, t_label=t_id, o_label=o_id, pairs=pairs)
+    t_ids, o_ids, t_counts = r['t_ids'], r['o_ids'], r['t_counts']
+    scores, ranked, o_index = r['scores'], r['ranked'], r['o_index']
+    margins, correct_flags = r['margins'], r['correct']
 
     header = ['translation', 'n_chunks', 'best', 'score', 'runner_up', 'runner_up_score',
               'margin']
     if pairs is not None:
         header += ['expected', 'expected_score', 'expected_rank', 'correct']
-    rows, margins, correct_flags = [], [], []
-    for i, (t, (b, bs, r, rs)) in enumerate(zip(t_ids, ranked)):
-        margin = bs - rs
-        margins.append(margin)
-        row = [t, t_counts[i], o_ids[b], _round(bs), o_ids[r], _round(rs), _round(margin)]
+    rows = []
+    for i, (t, (b, bs, ru, rs)) in enumerate(zip(t_ids, ranked)):
+        row = [t, t_counts[i], o_ids[b], _round(bs), o_ids[ru], _round(rs), _round(margins[i])]
         if pairs is not None:
-            if t in pairs:
-                j = o_index[pairs[t]]
-                ok = (b == j)
-                correct_flags.append(ok)
-                row += [pairs[t], _round(scores[i, j]), rank_of(scores[i], j), ok]
-            else:
-                correct_flags.append(None)
+            if correct_flags[i] is None:
                 row += ['', '', '', '']
+            else:
+                row += [pairs[t], _round(scores[i, o_index[pairs[t]]]), r['expected_rank'][i],
+                        correct_flags[i]]
         rows.append(row)
     _write_csv(os.path.join(results_dir, 'validate_pairs.csv'), header, rows)
     _write_csv(os.path.join(results_dir, 'validate_pairs_scores.csv'), ['translation'] + o_ids,
@@ -391,14 +422,14 @@ def analyze(config):
 
     m = np.asarray(margins)
     lines = [
-        f'Translations: {t_id} ({len(t_ids)} texts, {len(t_chunks)} chunks); originals: '
-        f'{o_id} ({len(o_ids)} texts, {len(o_chunks)} chunks); chunk size '
+        f'Translations: {t_id} ({len(t_ids)} texts, {r["n_t_chunks"]} chunks); originals: '
+        f'{o_id} ({len(o_ids)} texts, {r["n_o_chunks"]} chunks); chunk size '
         f'{s["min_chars"]}-{s["max_chars"]} characters; model {model_name}',
         f'Margin of best over runner-up: median {np.median(m):.3f}, minimum {m.min():.3f}',
         f'Distinct originals chosen: {len(chosen)} of {len(t_ids)} translations',
     ]
-    if t_skipped or o_skipped:
-        lines.append(f'Empty texts skipped: {", ".join(t_skipped + o_skipped)}')
+    if r['skipped']:
+        lines.append(f'Empty texts skipped: {", ".join(r["skipped"])}')
     if pairs is not None:
         known = [c for c in correct_flags if c is not None]
         k, n = sum(known), len(known)
@@ -407,11 +438,11 @@ def analyze(config):
             f'Known pairs: {n} of {len(t_ids)} translations; top-1 right: {k} of {n} '
             f'({k / n:.1%}; 95% Wilson interval {low:.1%} to {high:.1%})',
         ]
-        wrong = [(t, o_ids[ranked[i][0]], pairs[t], rank_of(scores[i], o_index[pairs[t]]))
+        wrong = [(t, o_ids[ranked[i][0]], pairs[t], r['expected_rank'][i])
                  for i, t in enumerate(t_ids) if correct_flags[i] is False]
         if wrong:
             lines.append('Wrong top-1 (translation: chosen, expected at rank):')
-            lines += [f'  {t}: {b}, expected {e} at rank {r}' for t, b, e, r in wrong]
+            lines += [f'  {t}: {b}, expected {e} at rank {k_}' for t, b, e, k_ in wrong]
         known_m = [margins[i] for i, c in enumerate(correct_flags) if c]
         if known_m:
             lines.append(f'Margin when right: median {np.median(known_m):.3f}, '

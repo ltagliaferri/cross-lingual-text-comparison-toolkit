@@ -65,6 +65,7 @@ over `output.root`.
 | `departures.py` | `xlt-departures` | Translator departures behind a closeness gate: is a translation close enough to its source (against an unrelated null) to compare sentence by sentence or episode by episode, and what it adds, drops or rewrites beyond a literal control |
 | `marker_rates.py` | `xlt-marker-rates` | Rates per 10,000 words of short marker words and phrases (hedges, glosses, interjections, ...) in groups of corpora, with bootstrap CIs, permutation tests between groups and every hit in context |
 | `validate_pairs.py` | `xlt-validate-pairs` | Translation-pair matching: finds each translated text's original among a collection of candidates, with the margin over the runner-up; with a file of known pairs, reports top-1 accuracy, so you can check the model finds translations in your corpus before trusting it |
+| `bench.py` | `xlt-bench` | Known-answer bench: runs a folder of cases whose answer is known, each with a pass rule written before the run and a paired null that must fail it; appends stamped results and exits 1 if any case fails |
 | `markers.py` | *(library, no CLI)* | Marker phrase/regex matching shared by `xlt-departures` and `xlt-marker-rates` |
 
 ## Method
@@ -784,6 +785,82 @@ choosing the same original is either a translation in two parts or an
 error. The score measures shared meaning, not wording. Every translation
 chunk is compared with every original chunk (in blocks, so memory stays
 bounded), so time grows with the product of the two chunk counts.
+
+**Known-answer bench** (`bench.py`). Runs cases whose answer is already
+known, so that a change of model, chunk size or method is checked against
+them before it is trusted on a question whose answer is not (see
+[methods notes](docs/methods.md), lesson 1). It reads a folder, not a
+study config:
+
+```
+texts/<text-id>/units/*.txt     one UTF-8 file per unit (chapter, letter, ...)
+texts/<text-id>/PROVENANCE.md   edition, source, edits (not read by the command)
+cases/<case-id>/case.json       the case
+cases/<case-id>/pairs.csv       known pairs, if the case uses them
+```
+
+A unit's id is `<text-id>/<file name without .txt>`, in pairs files and
+output alike. Run it with `xlt-bench --cases <folder> [--only id,...]
+[--out bench_out]`; `--only` brings each named case's paired case along.
+
+```json
+{
+  "id": "my-case", "version": 1, "type": "pair_match",
+  "description": "Find each translated chapter's original",
+  "null": "my-case-null",
+  "inputs": {"translations": "english-chapters", "originals": "source-chapters",
+             "pairs": "pairs.csv"},
+  "settings": {"model": "sentence-transformers/LaBSE", "min_chars": 300, "max_chars": 800},
+  "rule": {"metric": "top1_accuracy", "bound": "lower", "op": ">=", "value": 0.8},
+  "prediction": {"value": 0.95, "note": "close prose translation, long chapters"},
+  "rule_written": "2026-12-18",
+  "fail_chance": 0.16
+}
+```
+
+- **Types.** `pair_match` reruns `xlt-validate-pairs` on the case's texts
+  (`translations` and `originals` are a text id or a list of them). A
+  `null` case has `"measure": "pair_match"` and `"null_for": "<positive
+  id>"`, and runs the same measure on inputs where the answer should not
+  be found (an unrelated candidate pool, say). Every positive case names
+  its null and the null names it back.
+- **Metrics.** `top1_accuracy` (with a 95% Wilson interval; needs
+  `pairs`), `median_expected_rank` (needs `pairs`), `median_margin`,
+  `median_best_score`.
+- **Rules.** `bound` is `point` (the estimate; the default), `lower` or
+  `upper` (the interval's bounds, `top1_accuracy` only); `op` is `>=`,
+  `>`, `<=` or `<`. A rule that no value of the metric could fail (such as
+  accuracy `>= 0`), or none could pass, is refused when the cases load.
+  For `top1_accuracy` this is checked against every outcome possible with
+  the case's number of pairs: with 20 pairs even 20 right gives a Wilson
+  lower bound of 0.84, so a lower-bound rule of `>= 0.9` is refused.
+- **A null passes** when its own rule holds **and** the positive case's
+  rule fails on the null's result.
+- **Pre-registration.** `prediction.value`, `rule_written` (not in the
+  future) and `fail_chance` are required. `fail_chance` is the chance that
+  a measure as good as predicted still fails the rule at this number of
+  pairs. For `top1_accuracy` the bench also computes it (binomial at the
+  predicted value, through the Wilson bound for interval rules) and prints
+  a note when the written value is more than 0.05 away. The example above
+  assumes 42 pairs: at a true accuracy of 0.95, a Wilson lower bound of
+  at least 0.8 is missed about one run in six (0.16), and at 20 pairs
+  nearly two in three. Work this out before choosing a rule.
+- **History.** Each run appends one row per case to
+  `<out>/bench_results.csv`, stamped with the time, the toolkit version and
+  git hash, the cases folder's git hash and the model, as each case
+  finishes (so an error in a later case keeps the earlier rows). If a
+  case's rule, inputs, settings (defaults included, so a changed toolkit
+  default counts), prediction, pairs file or unit texts change while its
+  `version` stays the same, the next run is refused: a changed case is a
+  new version, and the old result stays in the file.
+
+Outputs besides the results file: `<out>/<case-id>/matches.csv` (each
+unit's best and runner-up candidates, margin, and with `pairs` the
+expected candidate, its rank and whether top-1 is right) and the embedding
+cache in `<out>/<case-id>/embeddings/` (reused while the model and every
+chunk text are unchanged). It prints a table of case, judged value, rule,
+PASS/FAIL, margin to the rule and fail chance, and exits with status 1 if
+any case fails. It needs the `embeddings` extra.
 
 **Counting.** Configured terms, forms, lemmas and stopwords are matched
 case-insensitively and after Unicode NFC normalization, exactly as the

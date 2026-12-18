@@ -61,6 +61,7 @@ xlt-parallel-passages = "xlt.parallel_passages:main"
 xlt-departures = "xlt.departures:main"
 xlt-marker-rates = "xlt.marker_rates:main"
 xlt-validate-pairs = "xlt.validate_pairs:main"
+xlt-bench = "xlt.bench:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
