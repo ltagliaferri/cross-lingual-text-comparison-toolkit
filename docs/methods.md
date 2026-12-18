@@ -22,6 +22,9 @@ advance. Each failure showed that the design built on that measure could not
 work as stated, and we set aside the real-question results it would have
 produced. A calibration that cannot fail tells you nothing.
 
+`xlt-bench` runs such cases with the rule, prediction and fail chance written
+into each case file, and refuses a rule that cannot fail (see the README).
+
 ## 2. Genre dominates function-word profiles
 
 Function-word profiles (Burrows's Delta, the measure behind `xlt-stylometry`)
