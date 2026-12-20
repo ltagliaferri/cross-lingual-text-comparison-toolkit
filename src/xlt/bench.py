@@ -25,7 +25,7 @@ case.json (keys starting with "_" are comments):
     {
       "id": "<case-id>",                 same as the folder name
       "version": 1,                      a changed rule is a new version
-      "type": "pair_match" | "null",
+      "type": "pair_match" | "source_attribution" | "null",
       "description": "...",
       "null": "<null case id>",          pair_match: required, the case that
                                          must fail this case's rule
@@ -51,6 +51,28 @@ outcome possible with the case's number of pairs.
 A null case passes when its own rule holds and the positive case's rule
 fails on the null's result.
 
+source_attribution cases (see source_attribution.py) ask which of two
+candidate sources a target follows more closely. Each input names one text,
+read as its units joined in order:
+
+      "inputs": {"target": "<text-id>", "source_a": "<text-id>",
+                 "source_b": "<text-id>", "null_a": "<text-id>",
+                 "null_b": "<text-id>"},   null_X: unrelated text in X's
+                                         language, the scale for z_X
+      "settings": {"model": "...", "sentence_min_chars": 40,
+                   "sentence_max_chars": 600, "window": 3,
+                   "bootstrap": 2000, "block": 1, "seed": 0},
+      "rule": {"metric": "mean_z_diff", "bound": "lower", "op": ">", "value": 0}
+
+Metrics: mean_z_diff (mean over target sentences of z_A - z_B, with a 95%
+bootstrap interval) and share_a (share of sentences where A scores higher).
+"block" > 1 resamples runs of that many consecutive sentences (a
+moving-block bootstrap): neighbouring sentences tend to follow the same
+source passage, so the default of 1 (sentences as independent) can give
+too narrow an interval. Each null text needs at least 20 sentences.
+The bench cannot compute a fail chance for these: write one estimated from
+an earlier run or a simulation, and say how in a "_fail_chance" comment.
+
 Outputs under --out (default ./bench_out):
     bench_results.csv          one row per case per run, appended, stamped
                                with toolkit version and git hash, cases-repo
@@ -59,7 +81,8 @@ Outputs under --out (default ./bench_out):
                                rule, settings (defaults included), pairs or
                                unit texts changed since an earlier row is
                                refused
-    <case-id>/matches.csv      per-unit results of the case
+    <case-id>/matches.csv      per-unit results (pair_match), or
+    <case-id>/sentences.csv    per-target-sentence z_A, z_B (source_attribution)
     <case-id>/embeddings/      embedding cache (model + chunk-text keyed)
 
 Exit status: 0 if every case passes, 1 if any fails or the cases are invalid.
@@ -73,26 +96,43 @@ import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 
 import numpy as np
 
 from . import __version__
+from . import source_attribution as sa
 from . import validate_pairs as vp
 from .corpus import _read_text, _round, config_entries
 
 DEFAULT_MODEL = vp.DEFAULT_EMBEDDING_MODEL
-CASE_TYPES = ('pair_match', 'null')
-MEASURES = ('pair_match',)
+CASE_TYPES = ('pair_match', 'source_attribution', 'null')
+MEASURES = ('pair_match', 'source_attribution')
 OPS = ('>=', '>', '<=', '<')
 BOUNDS = ('point', 'lower', 'upper')
 CASE_KEYS = {'id', 'version', 'type', 'description', 'null', 'null_for', 'measure',
              'inputs', 'settings', 'rule', 'prediction', 'rule_written', 'fail_chance'}
-INPUT_KEYS = {'translations', 'originals', 'pairs'}
-SETTING_KEYS = {'model', 'min_chars', 'max_chars'}
-SETTING_DEFAULTS = {'model': DEFAULT_MODEL, 'min_chars': vp.DEFAULTS['min_chars'],
-                    'max_chars': vp.DEFAULTS['max_chars']}
+# measure: the input roles that name texts (one id or a list, or exactly one id)
+TEXT_ROLES = {
+    'pair_match': {'translations': 'list', 'originals': 'list'},
+    'source_attribution': {'target': 'one', 'source_a': 'one', 'source_b': 'one',
+                           'null_a': 'one', 'null_b': 'one'},
+}
+# roles that may name the same text (two sources in one language share a null)
+SHAREABLE = {'source_attribution': {'null_a', 'null_b'}}
+INPUT_KEYS = {'pair_match': {'translations', 'originals', 'pairs'},
+              'source_attribution': set(TEXT_ROLES['source_attribution'])}
+SETTING_DEFAULTS = {
+    'pair_match': {'model': DEFAULT_MODEL, 'min_chars': vp.DEFAULTS['min_chars'],
+                   'max_chars': vp.DEFAULTS['max_chars']},
+    'source_attribution': dict({'model': DEFAULT_MODEL}, **sa.DEFAULTS),
+}
+# setting: lowest allowed whole number (the model is checked apart)
+SETTING_FLOORS = {'min_chars': 0, 'max_chars': 1, 'sentence_min_chars': 0,
+                  'sentence_max_chars': 1, 'window': 0, 'bootstrap': 100, 'block': 1,
+                  'seed': 0}
 
 # metric: (needs pairs, has an interval, lowest value, highest value)
 METRICS = {
@@ -100,7 +140,12 @@ METRICS = {
     'median_expected_rank': (True, False, 1.0, math.inf),
     'median_margin':        (False, False, 0.0, 2.0),
     'median_best_score':    (False, False, -1.0, 1.0),
+    'mean_z_diff':          (False, True, -math.inf, math.inf),
+    'share_a':              (False, False, 0.0, 1.0),
 }
+METRIC_MEASURE = {'top1_accuracy': 'pair_match', 'median_expected_rank': 'pair_match',
+                  'median_margin': 'pair_match', 'median_best_score': 'pair_match',
+                  'mean_z_diff': 'source_attribution', 'share_a': 'source_attribution'}
 RESULT_COLUMNS = (
     'run_at', 'case', 'version', 'type', 'null_for', 'metric', 'bound', 'value',
     'interval_low', 'interval_high', 'n', 'rule', 'passed', 'margin_to_rule',
@@ -208,6 +253,10 @@ def computed_fail_chance(rule, n, p):
 # Loading and validation
 # ---------------------------------------------------------------------------
 
+def _natural_key(name):
+    return [int(p) if p.isdigit() else p for p in re.split(r'(\d+)', name)]
+
+
 def _as_list(value):
     return [value] if isinstance(value, str) else value
 
@@ -233,11 +282,11 @@ def data_digest(case, root):
     """
     h = hashlib.sha256()
     inputs = config_entries(case.get('inputs') or {})
-    if inputs.get('pairs'):
+    if 'pairs' in INPUT_KEYS.get(_measure(case), ()) and inputs.get('pairs'):
         h.update(b'pairs\0')
         with open(os.path.join(case['_dir'], inputs['pairs']), 'rb') as f:
             h.update(f.read())
-    for role in ('translations', 'originals'):
+    for role in TEXT_ROLES.get(_measure(case), {}):
         for text_id in _as_list(inputs.get(role)) or []:
             for path in sorted(glob.glob(os.path.join(text_units_dir(root, text_id), '*.txt'))):
                 h.update(f'\0{role}\0{text_id}/{os.path.basename(path)}\0'.encode('utf-8'))
@@ -320,6 +369,7 @@ def check_case(case, root, problems, warnings):
                 problems.append(f'{where}: "{key}" belongs to null cases only')
 
     # inputs
+    measure = _measure(case)
     inputs = case.get('inputs')
     has_pairs = False
     if not isinstance(inputs, dict):
@@ -327,18 +377,22 @@ def check_case(case, root, problems, warnings):
     else:
         inputs = config_entries(inputs)
         for key in inputs:
-            if key not in INPUT_KEYS:
-                warnings.append(f'{where}: inputs["{key}"] is not a known key and is ignored')
+            if key not in INPUT_KEYS[measure]:
+                warnings.append(f'{where}: inputs["{key}"] is not a known key for '
+                                f'{measure} and is ignored')
         seen = {}
-        for role in ('translations', 'originals'):
+        for role, kind in TEXT_ROLES[measure].items():
             ids = _as_list(inputs.get(role))
+            if kind == 'one' and not (isinstance(inputs.get(role), str) and inputs[role]):
+                problems.append(f'{where}: inputs["{role}"] must be one text id')
+                continue
             if not ids or not isinstance(ids, list) or \
                     not all(isinstance(t, str) and t for t in ids):
                 problems.append(f'{where}: inputs["{role}"] must be a text id or a list of '
                                 'text ids')
                 continue
             for t in ids:
-                if t in seen:
+                if t in seen and {seen[t], role} != SHAREABLE.get(measure):
                     problems.append(f'{where}: text "{t}" is in both {seen[t]} and {role}'
                                     if seen[t] != role else
                                     f'{where}: text "{t}" is listed twice in {role}')
@@ -346,7 +400,15 @@ def check_case(case, root, problems, warnings):
                 if not glob.glob(os.path.join(text_units_dir(root, t), '*.txt')):
                     problems.append(f'{where}: text "{t}" has no units: expected .txt files '
                                     f'in {text_units_dir(root, t)}')
-        pairs = inputs.get('pairs')
+                elif measure == 'source_attribution':
+                    names = [os.path.basename(x) for x in
+                             glob.glob(os.path.join(text_units_dir(root, t), '*.txt'))]
+                    if sorted(names) != sorted(names, key=_natural_key):
+                        problems.append(f'{where}: the units of text "{t}" are joined in file '
+                                        'name order, which is not their numeric order (2.txt '
+                                        'would follow 10.txt): pad the numbers with zeros '
+                                        '(02.txt, 10.txt)')
+        pairs = inputs.get('pairs') if 'pairs' in INPUT_KEYS[measure] else None
         if pairs is not None:
             if not isinstance(pairs, str) or not pairs.strip() or os.path.isabs(pairs):
                 problems.append(f'{where}: inputs["pairs"] must be a file name in the case '
@@ -367,20 +429,25 @@ def check_case(case, root, problems, warnings):
         problems.append(f'{where}: "settings" must be an object')
         s = {}
     s = config_entries(s)
+    defaults = SETTING_DEFAULTS[measure]
     for key in s:
-        if key not in SETTING_KEYS:
-            warnings.append(f'{where}: settings["{key}"] is not a known key and is ignored')
-    merged = dict(SETTING_DEFAULTS, **{k: v for k, v in s.items() if k in SETTING_KEYS})
+        if key not in defaults:
+            warnings.append(f'{where}: settings["{key}"] is not a known key for {measure} '
+                            'and is ignored')
+    merged = dict(defaults, **{k: v for k, v in s.items() if k in defaults})
     if not isinstance(merged['model'], str) or not merged['model'].strip():
         problems.append(f'{where}: settings["model"] must be a model name')
-    for key, low in (('min_chars', 0), ('max_chars', 1)):
-        x = merged[key]
+    for key, x in merged.items():
+        if key == 'model':
+            continue
+        low = SETTING_FLOORS[key]
         if not isinstance(x, int) or isinstance(x, bool) or x < low:
             problems.append(f'{where}: settings["{key}"] must be a whole number of at least '
                             f'{low}, got {x!r}')
-    if isinstance(merged['min_chars'], int) and isinstance(merged['max_chars'], int) and \
-            merged['max_chars'] < merged['min_chars']:
-        problems.append(f'{where}: settings["max_chars"] is below ["min_chars"]')
+    for lo, hi in (('min_chars', 'max_chars'), ('sentence_min_chars', 'sentence_max_chars')):
+        if isinstance(merged.get(lo), int) and isinstance(merged.get(hi), int) and \
+                merged[hi] < merged[lo]:
+            problems.append(f'{where}: settings["{hi}"] is below ["{lo}"]')
     case['_settings'] = merged
 
     # rule
@@ -409,6 +476,10 @@ def check_case(case, root, problems, warnings):
         for key in rule:
             if key not in ('metric', 'bound', 'op', 'value'):
                 warnings.append(f'{where}: rule["{key}"] is not a known key and is ignored')
+        if ok and METRIC_MEASURE[rule['metric']] != measure:
+            problems.append(f'{where}: {rule["metric"]} is a {METRIC_MEASURE[rule["metric"]]} '
+                            f'metric, not one of {measure}')
+            ok = False
         if ok:
             needs_pairs, has_interval, _, _ = METRICS[rule['metric']]
             if rule.get('bound', 'point') != 'point' and not has_interval:
@@ -449,7 +520,7 @@ def check_case(case, root, problems, warnings):
 def check_links(cases, problems):
     """Every positive names a null that names it back; the null reruns its measure."""
     for cid, case in cases.items():
-        if case.get('type') == 'pair_match' and isinstance(case.get('null'), str):
+        if case.get('type') in MEASURES and isinstance(case.get('null'), str):
             null = cases.get(case['null'])
             if null is None:
                 problems.append(f'case "{cid}": its null case "{case["null"]}" is not in '
@@ -579,7 +650,47 @@ def run_pair_match(case, root, case_out):
     return pair_match_metrics(r), header, rows
 
 
-ADAPTERS = {'pair_match': run_pair_match}
+def _whole_text(root, text_id):
+    """A text's units joined in file order, as one text."""
+    return '\n\n'.join(it['text'] for it in load_units(root, text_id))
+
+
+def run_source_attribution(case, root, case_out):
+    inputs = config_entries(case['inputs'])
+    s = case['_settings']
+    model = vp.get_model(s['model'])
+    embed_dir = os.path.join(case_out, 'embeddings')
+    sents, emb = {}, {}
+    for role in TEXT_ROLES['source_attribution']:
+        text_id = inputs[role]
+        if text_id not in emb:
+            sents[text_id] = sa.sentences(_whole_text(root, text_id), s['sentence_min_chars'],
+                                          s['sentence_max_chars'])
+            least = sa.MIN_NULL_SENTENCES if role in ('null_a', 'null_b') else 2
+            if len(sents[text_id]) < least:
+                raise ValueError(f'text "{text_id}" ({role}) has {len(sents[text_id])} '
+                                 f'sentences of at least {s["sentence_min_chars"]} characters; '
+                                 f'it needs {least}' + (', so that each target sentence\'s z '
+                                                        'has a stable mean and sd'
+                                                        if least > 2 else ''))
+            print(f'  {text_id}: {len(sents[text_id])} sentences')
+            emb[text_id] = sa.embed_sentences(text_id, sents[text_id], model, s['model'],
+                                              embed_dir)
+    T = emb[inputs['target']]
+    sim = lambda role: T @ emb[inputs[role]].T
+    r = sa.attribute(sim('source_a'), sim('null_a'), sim('source_b'), sim('null_b'),
+                     s['window'], s['bootstrap'], s['seed'], s['block'])
+    n = len(r['diff'])
+    metrics = {'mean_z_diff': {'value': r['mean_diff'], 'interval': r['interval'], 'n': n},
+               'share_a': {'value': r['share_a'], 'interval': None, 'n': n}}
+    header = ['target_sentence', 'z_a', 'z_b', 'diff', 'text']
+    rows = [[i + 1, _round(a), _round(b), _round(d), sents[inputs['target']][i][:200]]
+            for i, (a, b, d) in enumerate(zip(r['z_a'], r['z_b'], r['diff']))]
+    return metrics, header, rows
+
+
+ADAPTERS = {'pair_match': run_pair_match, 'source_attribution': run_source_attribution}
+UNIT_FILES = {'pair_match': 'matches.csv', 'source_attribution': 'sentences.csv'}
 
 
 # ---------------------------------------------------------------------------
@@ -633,7 +744,6 @@ def run(root, only=None, out='bench_out'):
         'xlt_version': __version__,
         'xlt_git': _git_hash(os.path.dirname(os.path.abspath(__file__))),
         'cases_git': _git_hash(root),
-        'seed': '',   # pair_match has no random step
     }
     rows = []
     new = not os.path.isfile(results_path)
@@ -659,7 +769,7 @@ def _run_case(case, cases, root, out, stamp):
     case_out = os.path.join(out, case['id'])
     os.makedirs(case_out, exist_ok=True)
     result, header, unit_rows = ADAPTERS[_measure(case)](case, root, case_out)
-    vp._write_csv(os.path.join(case_out, 'matches.csv'), header, unit_rows)
+    vp._write_csv(os.path.join(case_out, UNIT_FILES[_measure(case)]), header, unit_rows)
     positive = cases[case['null_for']] if case['type'] == 'null' else None
     passed, x, margin, pos_held = judge(case, result, positive)
     rule = case['rule']
@@ -668,6 +778,7 @@ def _run_case(case, cases, root, out, stamp):
     computed = computed_fail_chance(rule, len(case.get('_pairs') or {}),
                                     case['prediction']['value'])
     return dict(stamp, **{
+        'seed': case['_settings'].get('seed', ''),   # pair_match has no random step
         'case': case['id'], 'version': case['version'], 'type': case['type'],
         'null_for': case.get('null_for', ''), 'metric': rule['metric'],
         'bound': rule.get('bound', 'point'), 'value': _fmt(metric.get('value')),

@@ -219,7 +219,7 @@ def test_a_changed_default_is_a_case_change(root, tmp_path, monkeypatch):
     _write_case(root, _case(settings={"min_chars": 50, "max_chars": 300}))   # model default
     out = tmp_path / "out"
     bench.run(str(root), out=str(out))
-    monkeypatch.setitem(bench.SETTING_DEFAULTS, "model", "another-model")
+    monkeypatch.setitem(bench.SETTING_DEFAULTS["pair_match"], "model", "another-model")
     with pytest.raises(ValueError, match="changed since it was last run"):
         bench.run(str(root), out=str(out))
 

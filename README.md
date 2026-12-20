@@ -65,7 +65,8 @@ over `output.root`.
 | `departures.py` | `xlt-departures` | Translator departures behind a closeness gate: is a translation close enough to its source (against an unrelated null) to compare sentence by sentence or episode by episode, and what it adds, drops or rewrites beyond a literal control |
 | `marker_rates.py` | `xlt-marker-rates` | Rates per 10,000 words of short marker words and phrases (hedges, glosses, interjections, ...) in groups of corpora, with bootstrap CIs, permutation tests between groups and every hit in context |
 | `validate_pairs.py` | `xlt-validate-pairs` | Translation-pair matching: finds each translated text's original among a collection of candidates, with the margin over the runner-up; with a file of known pairs, reports top-1 accuracy, so you can check the model finds translations in your corpus before trusting it |
-| `bench.py` | `xlt-bench` | Known-answer bench: runs a folder of cases whose answer is known, each with a pass rule written before the run and a paired null that must fail it; appends stamped results and exits 1 if any case fails |
+| `bench.py` | `xlt-bench` | Known-answer bench: runs a folder of cases whose answer is known (translation-pair matching, source attribution), each with a pass rule written before the run and a paired null that must fail it; appends stamped results and exits 1 if any case fails |
+| `source_attribution.py` | *(library, used by `xlt-bench`)* | Which of two candidate sources a target follows more closely: per target sentence, the best match near its place on each alignment path, as a z against unrelated text in that source's language; the mean difference with a bootstrap interval |
 | `markers.py` | *(library, no CLI)* | Marker phrase/regex matching shared by `xlt-departures` and `xlt-marker-rates` |
 
 ## Method
@@ -819,16 +820,19 @@ output alike. Run it with `xlt-bench --cases <folder> [--only id,...]
 ```
 
 - **Types.** `pair_match` reruns `xlt-validate-pairs` on the case's texts
-  (`translations` and `originals` are a text id or a list of them). A
-  `null` case has `"measure": "pair_match"` and `"null_for": "<positive
-  id>"`, and runs the same measure on inputs where the answer should not
-  be found (an unrelated candidate pool, say). Every positive case names
-  its null and the null names it back.
-- **Metrics.** `top1_accuracy` (with a 95% Wilson interval; needs
-  `pairs`), `median_expected_rank` (needs `pairs`), `median_margin`,
-  `median_best_score`.
+  (`translations` and `originals` are a text id or a list of them).
+  `source_attribution` asks which of two candidate sources a target text
+  follows more closely (below). A `null` case has `"measure"` (the
+  positive's type) and `"null_for": "<positive id>"`, and runs the same
+  measure on inputs where the answer should not be found (an unrelated
+  candidate pool, or an unrelated target). Every positive case names its
+  null and the null names it back.
+- **Metrics.** For `pair_match`: `top1_accuracy` (with a 95% Wilson
+  interval; needs `pairs`), `median_expected_rank` (needs `pairs`),
+  `median_margin`, `median_best_score`. For `source_attribution`:
+  `mean_z_diff` (with a 95% bootstrap interval) and `share_a`.
 - **Rules.** `bound` is `point` (the estimate; the default), `lower` or
-  `upper` (the interval's bounds, `top1_accuracy` only); `op` is `>=`,
+  `upper` (the interval's bounds, for `top1_accuracy` and `mean_z_diff`); `op` is `>=`,
   `>`, `<=` or `<`. A rule that no value of the metric could fail (such as
   accuracy `>= 0`), or none could pass, is refused when the cases load.
   For `top1_accuracy` this is checked against every outcome possible with
@@ -844,7 +848,10 @@ output alike. Run it with `xlt-bench --cases <folder> [--only id,...]
   a note when the written value is more than 0.05 away. The example above
   assumes 42 pairs: at a true accuracy of 0.95, a Wilson lower bound of
   at least 0.8 is missed about one run in six (0.16), and at 20 pairs
-  nearly two in three. Work this out before choosing a rule.
+  nearly two in three. Work this out before choosing a rule. For
+  `source_attribution` metrics the bench cannot compute it: estimate it
+  (from an earlier run's interval, or a simulation) and say how in a
+  `"_fail_chance"` comment.
 - **History.** Each run appends one row per case to
   `<out>/bench_results.csv`, stamped with the time, the toolkit version and
   git hash, the cases folder's git hash and the model, as each case
@@ -854,9 +861,48 @@ output alike. Run it with `xlt-bench --cases <folder> [--only id,...]
   `version` stays the same, the next run is refused: a changed case is a
   new version, and the old result stays in the file.
 
+**Source attribution cases.** Each input names one text (its units are
+joined in order):
+
+```json
+"inputs": {"target": "translation", "source_a": "first-candidate",
+           "source_b": "second-candidate", "null_a": "unrelated-in-a's-language",
+           "null_b": "unrelated-in-b's-language"},
+"settings": {"model": "sentence-transformers/LaBSE", "sentence_min_chars": 40,
+             "sentence_max_chars": 600, "window": 3, "bootstrap": 2000, "block": 1,
+             "seed": 0},
+"rule": {"metric": "mean_z_diff", "bound": "lower", "op": ">", "value": 0}
+```
+
+The target and both sources are split into sentences. For each source,
+the best monotonic path through the target~source similarity matrix (as
+in `xlt-departures`) gives each target sentence a place in the source; its
+score is the best similarity within `window` source sentences of that
+place, as a z against the same sentence's similarities to the source's
+null. Taking the best of up to `2 * window + 1` sentences lifts every
+score; the lift cancels in the difference when the two sources are alike
+in length and spread, and a null case with an unrelated target shows
+whether it does. Because each source is scaled by unrelated text in its own language,
+sources in different languages or of different text quality can be
+compared. `mean_z_diff` is the mean over target sentences of z_A - z_B,
+with a percentile bootstrap interval over sentences (`bootstrap` draws,
+`seed`); `share_a` is the share of sentences where A scores higher. With
+the default `block` of 1 the bootstrap treats sentences as independent;
+neighbouring sentences usually follow the same source passage, so that
+interval can be too narrow. A `block` above 1 resamples runs of that many
+consecutive sentences (a moving-block bootstrap) and gives a more honest
+interval. Each null needs at least 20 sentences, and a text's unit files
+must sort into their numeric order (`02.txt`, not `2.txt`, beside `10.txt`),
+since the units are joined in file name order. The
+two nulls may be the same text when both sources share a language. A
+useful null case keeps both sources and replaces the target with an
+unrelated text in the target's language: it should lean to neither.
+
 Outputs besides the results file: `<out>/<case-id>/matches.csv` (each
 unit's best and runner-up candidates, margin, and with `pairs` the
-expected candidate, its rank and whether top-1 is right) and the embedding
+expected candidate, its rank and whether top-1 is right) or, for
+`source_attribution`, `<out>/<case-id>/sentences.csv` (each target
+sentence's z_A, z_B and difference), and the embedding
 cache in `<out>/<case-id>/embeddings/` (reused while the model and every
 chunk text are unchanged). It prints a table of case, judged value, rule,
 PASS/FAIL, margin to the rule and fail chance, and exits with status 1 if
