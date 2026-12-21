@@ -217,6 +217,7 @@ def test_results_are_appended_and_a_changed_case_needs_a_new_version(root, tmp_p
 
 def test_a_changed_default_is_a_case_change(root, tmp_path, monkeypatch):
     _write_case(root, _case(settings={"min_chars": 50, "max_chars": 300}))   # model default
+    _write_case(root, _null(settings={"min_chars": 50, "max_chars": 300}), NULL_PAIRS)
     out = tmp_path / "out"
     bench.run(str(root), out=str(out))
     monkeypatch.setitem(bench.SETTING_DEFAULTS["pair_match"], "model", "another-model")
@@ -380,3 +381,10 @@ def test_main_reports_a_missing_cases_folder(tmp_path, capsys):
 def test_only_with_an_unknown_id(root, tmp_path):
     with pytest.raises(ValueError, match="unknown cases: zzz"):
         bench.run(str(root), only=["zzz"], out=str(tmp_path / "out"))
+
+
+def test_a_null_must_be_scored_like_its_positive(root):
+    _write_case(root, _null(settings={"model": "stub", "min_chars": 60, "max_chars": 300}),
+                NULL_PAIRS)
+    with pytest.raises(ValueError, match='settings differ from its positive "pos" in min_chars'):
+        bench.load_cases(str(root))
