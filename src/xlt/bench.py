@@ -27,8 +27,8 @@ case.json (keys starting with "_" are comments):
       "version": 1,                      a changed rule is a new version
       "type": "pair_match" | "source_attribution" | "null",
       "description": "...",
-      "null": "<null case id>",          pair_match: required, the case that
-                                         must fail this case's rule
+      "null": "<null case id>" or [...], required: the case (or cases)
+                                         that must fail this case's rule
       "null_for": "<case id>",           null: the positive case it checks
       "measure": "pair_match",           null: the measure it reruns
       "inputs": {"translations": "<text-id>" or [...],
@@ -49,7 +49,9 @@ pass, is rejected when the cases are loaded; for top1_accuracy, over every
 outcome possible with the case's number of pairs.
 
 A null case passes when its own rule holds and the positive case's rule
-fails on the null's result.
+fails on the null's result. A null is scored the same way as its positive:
+its settings must match the positive's, except "seed" and "bootstrap"
+(for every measure; a case set that differed before is refused on load).
 
 source_attribution cases (see source_attribution.py) ask which of two
 candidate sources a target follows more closely. Each input names one text,
@@ -61,7 +63,8 @@ read as its units joined in order:
                                          language, the scale for z_X
       "settings": {"model": "...", "sentence_min_chars": 40,
                    "sentence_max_chars": 600, "window": 3,
-                   "bootstrap": 2000, "block": 1, "seed": 0},
+                   "bootstrap": 2000, "block": 1, "seed": 0,
+                   "null_method": "matched", "null_draws": 200},
       "rule": {"metric": "mean_z_diff", "bound": "lower", "op": ">", "value": 0}
 
 Metrics: mean_z_diff (mean over target sentences of z_A - z_B, with a 95%
@@ -69,7 +72,15 @@ bootstrap interval) and share_a (share of sentences where A scores higher).
 "block" > 1 resamples runs of that many consecutive sentences (a
 moving-block bootstrap): neighbouring sentences tend to follow the same
 source passage, so the default of 1 (sentences as independent) can give
-too narrow an interval. Each null text needs at least 20 sentences.
+too narrow an interval. "null_method" is how z_X is scaled: "matched"
+(the default) puts X's null through the same path and best-in-window steps
+as X, over "null_draws" shuffles of it cut to X's length, so an unrelated
+source scores about 0; "mean" is the first version, against the null's
+mean similarity, which leaves the best-in-window lift in z. A case run
+before these settings existed keeps its hash only with "null_method": "mean"
+written out; left out, the case is scored the new way and must raise its
+version. Each null text needs at least 20 sentences, and for the matched
+null at least half as many as its source.
 The bench cannot compute a fail chance for these: write one estimated from
 an earlier run or a simulation, and say how in a "_fail_chance" comment.
 
@@ -132,7 +143,9 @@ SETTING_DEFAULTS = {
 # setting: lowest allowed whole number (the model is checked apart)
 SETTING_FLOORS = {'min_chars': 0, 'max_chars': 1, 'sentence_min_chars': 0,
                   'sentence_max_chars': 1, 'window': 0, 'bootstrap': 100, 'block': 1,
-                  'seed': 0}
+                  'seed': 0, 'null_draws': 20}
+# settings that take one of a set of names (the model is checked apart)
+SETTING_CHOICES = {'null_method': sa.NULL_METHODS}
 
 # metric: (needs pairs, has an interval, lowest value, highest value)
 METRICS = {
@@ -303,7 +316,12 @@ def case_hash(case, root):
     """
     keep = {k: case.get(k) for k in ('type', 'measure', 'null', 'null_for', 'inputs',
                                      'rule', 'prediction', 'fail_chance', 'rule_written')}
-    keep['settings'] = case.get('_settings')
+    settings = dict(case.get('_settings') or {})
+    if settings.get('null_method') == 'mean':
+        # the first scoring, from before these settings existed: hashed as it was
+        # then, so a case written for it still matches its earlier runs
+        settings.pop('null_method'); settings.pop('null_draws', None)
+    keep['settings'] = settings
     keep['data'] = data_digest(case, root)
     return hashlib.sha256(json.dumps(keep, sort_keys=True).encode('utf-8')).hexdigest()[:16]
 
@@ -328,6 +346,14 @@ def read_cases(root):
 
 def _measure(case):
     return case.get('type') if case.get('type') != 'null' else case.get('measure')
+
+
+def null_ids(case):
+    """A positive case's null case ids, as a list ("null" is one id or a list)."""
+    nulls = case.get('null')
+    if isinstance(nulls, str):
+        return [nulls]
+    return [x for x in nulls if isinstance(x, str)] if isinstance(nulls, list) else []
 
 
 def check_case(case, root, problems, warnings):
@@ -361,9 +387,13 @@ def check_case(case, root, problems, warnings):
         if 'null' in case:
             problems.append(f'{where}: a null case has no "null" of its own')
     else:
-        if not isinstance(case.get('null'), str):
+        nulls = case.get('null')
+        if not (isinstance(nulls, str) or (isinstance(nulls, list) and nulls and
+                                           all(isinstance(x, str) for x in nulls))):
             problems.append(f'{where}: "null" is required, the id of a null case that must '
-                            'fail this case\'s rule')
+                            'fail this case\'s rule, or a list of them')
+        elif isinstance(nulls, list) and len(set(nulls)) < len(nulls):
+            problems.append(f'{where}: "null" names a case more than once')
         for key in ('null_for', 'measure'):
             if key in case:
                 problems.append(f'{where}: "{key}" belongs to null cases only')
@@ -439,6 +469,11 @@ def check_case(case, root, problems, warnings):
         problems.append(f'{where}: settings["model"] must be a model name')
     for key, x in merged.items():
         if key == 'model':
+            continue
+        if key in SETTING_CHOICES:
+            if x not in SETTING_CHOICES[key]:
+                problems.append(f'{where}: settings["{key}"] must be one of '
+                                f'{", ".join(SETTING_CHOICES[key])}, got {x!r}')
             continue
         low = SETTING_FLOORS[key]
         if not isinstance(x, int) or isinstance(x, bool) or x < low:
@@ -520,15 +555,14 @@ def check_case(case, root, problems, warnings):
 def check_links(cases, problems):
     """Every positive names a null that names it back; the null reruns its measure."""
     for cid, case in cases.items():
-        if case.get('type') in MEASURES and isinstance(case.get('null'), str):
-            null = cases.get(case['null'])
+        for nid in (null_ids(case) if case.get('type') in MEASURES else []):
+            null = cases.get(nid)
             if null is None:
-                problems.append(f'case "{cid}": its null case "{case["null"]}" is not in '
-                                'cases/')
+                problems.append(f'case "{cid}": its null case "{nid}" is not in cases/')
             elif null.get('type') != 'null':
-                problems.append(f'case "{cid}": "{case["null"]}" is not a null case')
+                problems.append(f'case "{cid}": "{nid}" is not a null case')
             elif null.get('null_for') != cid:
-                problems.append(f'case "{cid}": its null "{case["null"]}" has null_for '
+                problems.append(f'case "{cid}": its null "{nid}" has null_for '
                                 f'{null.get("null_for")!r}, not "{cid}"')
         if case.get('type') == 'null' and isinstance(case.get('null_for'), str):
             pos = cases.get(case['null_for'])
@@ -540,9 +574,16 @@ def check_links(cases, problems):
                 problems.append(f'case "{cid}": null_for "{case["null_for"]}" is itself a '
                                 'null case')
                 continue
-            if pos.get('null') != cid:
+            if cid not in null_ids(pos):
                 problems.append(f'case "{cid}": "{case["null_for"]}" names {pos.get("null")!r} '
                                 f'as its null, not "{cid}"')
+            ns, ps = case.get('_settings') or {}, pos.get('_settings') or {}
+            differ = sorted(k for k in set(ns) | set(ps)
+                            if k not in FREE_NULL_SETTINGS and ns.get(k) != ps.get(k))
+            if differ and case.get('measure') == pos.get('type'):
+                problems.append(f'case "{cid}": its settings differ from its positive '
+                                f'"{case["null_for"]}" in {", ".join(differ)}; a null must be '
+                                'scored the same way (only seed and bootstrap may differ)')
             if case.get('measure') != pos.get('type'):
                 problems.append(f'case "{cid}": measure {case.get("measure")!r} differs from '
                                 f'the positive case\'s type {pos.get("type")!r}')
@@ -551,6 +592,47 @@ def check_links(cases, problems):
                 problems.append(f'case "{cid}": the positive rule uses {prule["metric"]}, '
                                 'which needs known pairs, so this null needs inputs["pairs"] '
                                 'too')
+
+
+# settings that may differ between a positive case and its nulls: they change
+# the draw, not the scale the result is on
+FREE_NULL_SETTINGS = {'seed', 'bootstrap'}
+
+
+def check_sentence_counts(case, root, problems):
+    """
+    For a source_attribution case, the sentence counts its scoring needs,
+    checked before anything is embedded: each null at least
+    MIN_NULL_SENTENCES, and with the matched null, each null at least
+    1/MAX_SOURCE_TO_NULL of its source and a window narrower than the source.
+    """
+    if _measure(case) != 'source_attribution':
+        return
+    s, inputs = case['_settings'], config_entries(case['inputs'])
+    n = {role: len(sa.sentences(_whole_text(root, inputs[role]), s['sentence_min_chars'],
+                                s['sentence_max_chars']))
+         for role in TEXT_ROLES['source_attribution']}
+    where = f'case "{case["id"]}"'
+    if n['target'] < 2:
+        problems.append(f'{where}: the target ("{inputs["target"]}") has {n["target"]} sentences '
+                        f'of at least {s["sentence_min_chars"]} characters; it needs 2')
+    for x in ('a', 'b'):
+        src, null = n[f'source_{x}'], n[f'null_{x}']
+        sid, nid = inputs[f'source_{x}'], inputs[f'null_{x}']
+        if src < 2:
+            problems.append(f'{where}: source_{x} ("{sid}") has {src} sentences; it needs 2')
+        if null < sa.MIN_NULL_SENTENCES:
+            problems.append(f'{where}: null_{x} ("{nid}") has {null} sentences of at least '
+                            f'{s["sentence_min_chars"]} characters; it needs '
+                            f'{sa.MIN_NULL_SENTENCES}, so that each target sentence\'s z has a '
+                            'stable mean and sd')
+        elif s['null_method'] == 'matched' and src > sa.MAX_SOURCE_TO_NULL * null:
+            problems.append(f'{where}: source_{x} ("{sid}") has {src} sentences and null_{x} '
+                            f'("{nid}") {null}: the matched null needs at least '
+                            f'1/{sa.MAX_SOURCE_TO_NULL:g} as many, or z comes out high')
+        if s['null_method'] == 'matched' and 2 <= src <= 2 * s['window'] + 1:
+            problems.append(f'{where}: the window ({2 * s["window"] + 1} sentences) covers all '
+                            f'of source_{x} ("{sid}", {src}), so the matched null has no spread')
 
 
 def load_cases(root, only=None):
@@ -567,6 +649,9 @@ def load_cases(root, only=None):
     for case in cases.values():
         check_case(case, root, problems, warnings)
     check_links(cases, problems)
+    if not problems:   # the texts are there and the settings sound: count sentences
+        for case in cases.values():
+            check_sentence_counts(case, root, problems)
     if problems:
         raise ValueError('the cases have problems:\n  ' + '\n  '.join(problems))
 
@@ -575,8 +660,11 @@ def load_cases(root, only=None):
         if unknown:
             raise ValueError(f'--only names unknown cases: {", ".join(unknown)}')
         picked = set(only)
-        for cid in only:   # a positive brings its null and a null its positive's rule
-            picked.add(cases[cid].get('null') or cases[cid].get('null_for'))
+        for cid in only:   # a positive brings its nulls and a null its positive's rule
+            if cases[cid].get('type') == 'null':
+                picked.add(cases[cid].get('null_for'))
+            else:
+                picked.update(null_ids(cases[cid]))
         selected = [c for c in cases if c in picked]
     else:
         selected = list(cases)
@@ -679,7 +767,8 @@ def run_source_attribution(case, root, case_out):
     T = emb[inputs['target']]
     sim = lambda role: T @ emb[inputs[role]].T
     r = sa.attribute(sim('source_a'), sim('null_a'), sim('source_b'), sim('null_b'),
-                     s['window'], s['bootstrap'], s['seed'], s['block'])
+                     s['window'], s['bootstrap'], s['seed'], s['block'],
+                     null_method=s['null_method'], null_draws=s['null_draws'])
     n = len(r['diff'])
     metrics = {'mean_z_diff': {'value': r['mean_diff'], 'interval': r['interval'], 'n': n},
                'share_a': {'value': r['share_a'], 'interval': None, 'n': n}}
